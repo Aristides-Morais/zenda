@@ -10,6 +10,7 @@ export type Product = {
   active: boolean;
   createdAt: string;
   updatedAt: string;
+  imageUrl?: string | null;
 };
 
 export type PaginatedResponse<T> = {

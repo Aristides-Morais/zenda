@@ -1,10 +1,13 @@
-import { useEffect, useState, type FormEvent } from "react";
-import { Plus, Search } from "lucide-react";
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
+import { ImagePlus, Plus } from "lucide-react";
 import { PageHeader } from "../components/PageHeader";
 import { Modal } from "../components/Modal";
+import { Alert, ConfirmDialog, EmptyState, Field, ListSkeleton, Pagination, RowActions, SearchInput } from "../components/ui";
+import { kz } from "../lib/format";
+import { thumb, uploadProductImage } from "../lib/upload";
 import * as productsApi from "../features/products/products.api";
 import type { Product } from "../features/products/types";
-import { kz } from "../lib/format";
+
 const EMPTY_FORM = { name: "", sku: "", price: "", cost: "", stock: "0", minStock: "5" };
 
 function StockBadge({ p }: { p: Product }) {
@@ -16,11 +19,13 @@ function StockBadge({ p }: { p: Product }) {
   );
 }
 
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div>
-      <label className="label">{label}</label>
-      {children}
+function Thumb({ product, className }: { product: Product; className: string }) {
+  const src = thumb(product.imageUrl, 160);
+  return src ? (
+    <img src={src} alt="" loading="lazy" className={`${className} object-cover`} />
+  ) : (
+    <div className={`${className} flex items-center justify-center bg-brand-50 font-semibold text-brand-600/60`}>
+      {product.name.charAt(0).toUpperCase()}
     </div>
   );
 }
@@ -36,8 +41,11 @@ export default function ProductsPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<Product | null>(null);
   const [form, setForm] = useState(EMPTY_FORM);
+  const [imageUrl, setImageUrl] = useState<string | null>(null);
+  const [uploading, setUploading] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
 
   const [toDelete, setToDelete] = useState<Product | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -57,18 +65,19 @@ export default function ProductsPage() {
     }
   }
 
- useEffect(() => {
-  const t = setTimeout(loadProducts, 300);
-  return () => clearTimeout(t);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-}, [search, page]);
+  useEffect(() => {
+    const t = setTimeout(loadProducts, 300);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [search, page]);
 
-  const set = (k: keyof typeof EMPTY_FORM) => (e: React.ChangeEvent<HTMLInputElement>) =>
+  const set = (k: keyof typeof EMPTY_FORM) => (e: ChangeEvent<HTMLInputElement>) =>
     setForm((f) => ({ ...f, [k]: e.target.value }));
 
   function openCreate() {
     setEditing(null);
     setForm(EMPTY_FORM);
+    setImageUrl(null);
     setFormError(null);
     setModalOpen(true);
   }
@@ -83,8 +92,24 @@ export default function ProductsPage() {
       stock: String(p.stock),
       minStock: String(p.minStock),
     });
+    setImageUrl(p.imageUrl ?? null);
     setFormError(null);
     setModalOpen(true);
+  }
+
+  async function handleFile(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setUploading(true);
+    setFormError(null);
+    try {
+      setImageUrl(await uploadProductImage(file));
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : "Não foi possível enviar a imagem.");
+    } finally {
+      setUploading(false);
+    }
   }
 
   async function handleSubmit(e: FormEvent) {
@@ -99,6 +124,7 @@ export default function ProductsPage() {
         cost: Number(form.cost),
         stock: Number(form.stock),
         minStock: Number(form.minStock),
+        imageUrl,
       };
       if (editing) await productsApi.updateProduct(editing.id, payload);
       else await productsApi.createProduct(payload);
@@ -126,14 +152,10 @@ export default function ProductsPage() {
     }
   }
 
-  const RowActions = ({ p }: { p: Product }) => (
-    <div className="flex items-center gap-2">
-      <button onClick={() => openEdit(p)} className="btn-secondary !px-3 !py-1.5">Editar</button>
-      <button onClick={() => { setDeleteError(null); setToDelete(p); }} className="rounded-lg px-3 py-1.5 text-sm font-medium text-red-600 hover:bg-red-50">
-        Apagar
-      </button>
-    </div>
-  );
+  const askDelete = (p: Product) => {
+    setDeleteError(null);
+    setToDelete(p);
+  };
 
   return (
     <>
@@ -149,55 +171,37 @@ export default function ProductsPage() {
 
       <div className="p-4 md:p-8">
         <div className="card overflow-hidden">
-          <div className="border-b border-zinc-200 p-3 md:p-4">
-            <div className="relative max-w-md">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" />
-              <input
-                type="search"
-                placeholder="Pesquisar por nome ou SKU"
-                value={search}
-                onChange={(e) => { setSearch(e.target.value); setPage(1); }}
-                className="input pl-9"
-              />
-            </div>
-          </div>
+          <SearchInput value={search} onChange={(v) => { setSearch(v); setPage(1); }} placeholder="Pesquisar por nome ou SKU" />
 
           {loading ? (
-            <div className="space-y-px" aria-busy="true">
-              {[0, 1, 2, 3, 4].map((i) => <div key={i} className="h-16 animate-pulse bg-zinc-50 md:h-14" />)}
-            </div>
+            <ListSkeleton />
           ) : error ? (
             <div className="px-6 py-12 text-center text-sm text-red-600">{error}</div>
           ) : products.length === 0 ? (
-            <div className="px-6 py-12 text-center">
-              <p className="text-sm font-medium text-zinc-900">{search ? "Nenhum resultado" : "Ainda não tem produtos"}</p>
-              <p className="mt-1 text-sm text-zinc-500">
-                {search ? "Tente outro nome ou SKU." : "Adicione o primeiro produto para começar a registar vendas."}
-              </p>
-              {!search && <button onClick={openCreate} className="btn-primary mt-4">Adicionar produto</button>}
-            </div>
+            <EmptyState
+              title={search ? "Nenhum resultado" : "Ainda não tem produtos"}
+              text={search ? "Tente outro nome ou SKU." : "Adicione o primeiro produto para começar a registar vendas."}
+              action={!search && <button onClick={openCreate} className="btn-primary">Adicionar produto</button>}
+            />
           ) : (
             <>
-              {/* Telemóvel: cartões */}
               <ul className="divide-y divide-zinc-100 md:hidden">
                 {products.map((p) => (
                   <li key={p.id} className="space-y-3 p-4">
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0">
+                    <div className="flex items-start gap-3">
+                      <Thumb product={p} className="h-14 w-14 shrink-0 rounded-xl" />
+                      <div className="min-w-0 flex-1">
                         <p className="truncate font-medium text-zinc-900">{p.name}</p>
                         <p className="text-xs text-zinc-500">{p.sku || "Sem SKU"}</p>
+                        <p className="mt-1 font-semibold tabular-nums">{kz.format(p.price)}</p>
                       </div>
                       <StockBadge p={p} />
                     </div>
-                    <div className="flex items-center justify-between">
-                      <span className="font-semibold tabular-nums">{kz.format(p.price)}</span>
-                      <RowActions p={p} />
-                    </div>
+                    <RowActions onEdit={() => openEdit(p)} onDelete={() => askDelete(p)} />
                   </li>
                 ))}
               </ul>
 
-              {/* Desktop: tabela */}
               <table className="hidden w-full text-left text-sm md:table">
                 <thead className="bg-zinc-50 text-xs font-medium text-zinc-500">
                   <tr>
@@ -211,11 +215,18 @@ export default function ProductsPage() {
                 <tbody className="divide-y divide-zinc-100">
                   {products.map((p) => (
                     <tr key={p.id} className="hover:bg-zinc-50/70">
-                      <td className="px-5 py-3 font-medium text-zinc-900">{p.name}</td>
+                      <td className="px-5 py-3">
+                        <div className="flex items-center gap-3">
+                          <Thumb product={p} className="h-10 w-10 shrink-0 rounded-lg" />
+                          <span className="font-medium text-zinc-900">{p.name}</span>
+                        </div>
+                      </td>
                       <td className="px-5 py-3 text-zinc-500">{p.sku || "—"}</td>
                       <td className="px-5 py-3 text-right tabular-nums">{kz.format(p.price)}</td>
                       <td className="px-5 py-3"><StockBadge p={p} /></td>
-                      <td className="px-5 py-3"><div className="flex justify-end"><RowActions p={p} /></div></td>
+                      <td className="px-5 py-3">
+                        <div className="flex justify-end"><RowActions onEdit={() => openEdit(p)} onDelete={() => askDelete(p)} /></div>
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -223,44 +234,70 @@ export default function ProductsPage() {
             </>
           )}
 
-          <div className="flex items-center justify-between border-t border-zinc-200 px-4 py-3 text-sm md:px-5">
-            <span className="text-zinc-500">Página {page} de {totalPages}</span>
-            <div className="flex gap-2">
-              <button disabled={page === 1} onClick={() => setPage((p) => p - 1)} className="btn-secondary !py-1.5">Anterior</button>
-              <button disabled={page >= totalPages} onClick={() => setPage((p) => p + 1)} className="btn-secondary !py-1.5">Seguinte</button>
-            </div>
-          </div>
+          <Pagination page={page} totalPages={totalPages} onChange={setPage} />
         </div>
       </div>
 
-      <Modal open={modalOpen} onClose={() => setModalOpen(false)} title={editing ? "Editar produto" : "Novo produto"}>
+      <Modal open={modalOpen} onClose={() => !submitting && setModalOpen(false)} title={editing ? "Editar produto" : "Novo produto"}>
         <form onSubmit={handleSubmit} className="space-y-4">
-          {formError && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{formError}</div>}
-          <Field label="Nome"><input required value={form.name} onChange={set("name")} className="input" /></Field>
-          <Field label="SKU (opcional)"><input value={form.sku} onChange={set("sku")} className="input" /></Field>
+          {formError && <Alert>{formError}</Alert>}
+
+          <Field label="Nome"><input required maxLength={120} value={form.name} onChange={set("name")} className="input" /></Field>
+
+          <div>
+            <label className="label">Foto do produto (opcional)</label>
+            <div className="flex items-center gap-3">
+              <div className="relative h-20 w-20 shrink-0 overflow-hidden rounded-xl border border-zinc-200 bg-zinc-50">
+                {imageUrl ? (
+                  <img src={thumb(imageUrl, 200) ?? imageUrl} alt="Pré-visualização" className="h-full w-full object-cover" />
+                ) : (
+                  <div className="flex h-full w-full items-center justify-center text-zinc-400"><ImagePlus className="h-6 w-6" /></div>
+                )}
+                {uploading && (
+                  <div className="absolute inset-0 flex items-center justify-center bg-white/80 text-xs font-medium text-zinc-700">A enviar…</div>
+                )}
+              </div>
+              <div className="flex flex-col items-start gap-2">
+                <button type="button" onClick={() => fileRef.current?.click()} disabled={uploading} className="btn-secondary px-3! py-1.5!">
+                  {imageUrl ? "Trocar foto" : "Escolher da galeria"}
+                </button>
+                {imageUrl && !uploading && (
+                  <button type="button" onClick={() => setImageUrl(null)} className="text-sm font-medium text-red-600 hover:underline">
+                    Remover foto
+                  </button>
+                )}
+              </div>
+              <input ref={fileRef} type="file" accept="image/*" onChange={handleFile} className="hidden" />
+            </div>
+          </div>
+
+          <Field label="SKU (opcional)"><input maxLength={50} value={form.sku} onChange={set("sku")} className="input" /></Field>
           <div className="grid grid-cols-2 gap-3">
             <Field label="Preço (Kz)"><input type="number" inputMode="decimal" required min="0" step="0.01" value={form.price} onChange={set("price")} className="input" /></Field>
             <Field label="Custo (Kz)"><input type="number" inputMode="decimal" required min="0" step="0.01" value={form.cost} onChange={set("cost")} className="input" /></Field>
             <Field label="Stock"><input type="number" inputMode="numeric" required min="0" value={form.stock} onChange={set("stock")} className="input" /></Field>
             <Field label="Stock mínimo"><input type="number" inputMode="numeric" required min="0" value={form.minStock} onChange={set("minStock")} className="input" /></Field>
           </div>
+
           <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
-            <button type="button" onClick={() => setModalOpen(false)} className="btn-secondary">Cancelar</button>
-            <button type="submit" disabled={submitting} className="btn-primary">{submitting ? "A guardar…" : "Guardar produto"}</button>
+            <button type="button" onClick={() => setModalOpen(false)} disabled={submitting} className="btn-secondary">Cancelar</button>
+            <button type="submit" disabled={submitting || uploading} className="btn-primary">
+              {submitting ? "A guardar…" : "Guardar produto"}
+            </button>
           </div>
         </form>
       </Modal>
 
-      <Modal open={!!toDelete} onClose={() => setToDelete(null)} title="Apagar produto" size="sm">
-        <p className="text-sm text-zinc-600">
-          Vai apagar <strong className="text-zinc-900">{toDelete?.name}</strong>. Esta ação não pode ser desfeita.
-        </p>
-        {deleteError && <div role="alert" className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{deleteError}</div>}
-        <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-          <button onClick={() => setToDelete(null)} className="btn-secondary">Cancelar</button>
-          <button onClick={confirmDelete} disabled={deleting} className="btn-danger">{deleting ? "A apagar…" : "Apagar produto"}</button>
-        </div>
-      </Modal>
+      <ConfirmDialog
+        open={!!toDelete}
+        title="Apagar produto"
+        message={<>Vai apagar <strong className="text-zinc-900">{toDelete?.name}</strong>. Esta ação não pode ser desfeita.</>}
+        confirmLabel="Apagar produto"
+        loading={deleting}
+        error={deleteError}
+        onConfirm={confirmDelete}
+        onClose={() => setToDelete(null)}
+      />
     </>
   );
 }
