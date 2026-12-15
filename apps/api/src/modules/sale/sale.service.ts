@@ -78,8 +78,18 @@ export async function createSale(
   userId: string,
   input: CreateSaleInput
 ) {
-  // O segredo está aqui: $transaction garante que se algo falhar, nada é gravado.
   return prisma.$transaction(async (tx) => {
+    // 1) Validar customerId (se fornecido) — previne IDOR
+    if (input.customerId) {
+      const customer = await tx.customer.findFirst({
+        where: { id: input.customerId, businessId },
+        select: { id: true },
+      });
+      if (!customer) {
+        throw new SaleError("CUSTOMER_NOT_FOUND", "Cliente não encontrado", 404);
+      }
+    }
+
     let total = 0;
     const saleItemsData: Array<{
       productId: string;
@@ -89,18 +99,38 @@ export async function createSale(
     }> = [];
 
     for (const item of input.items) {
+      // 2) Ler o produto (apenas para obter preço e nome)
       const product = await tx.product.findFirst({
         where: { id: item.productId, businessId, active: true },
       });
 
       if (!product) {
-        throw new SaleError("PRODUCT_NOT_FOUND", `Produto não encontrado`, 404);
+        throw new SaleError("PRODUCT_NOT_FOUND", "Produto não encontrado", 404);
       }
 
-      if (product.stock < item.quantity) {
+      // 3) Decremento atómico com condição de stock.
+      //    A cláusula "stock: { gte: quantity }" é avaliada no momento
+      //    do UPDATE. Duas transações concorrentes nunca conseguem
+      //    deixar o stock negativo — a segunda vê o stock já decrementado.
+      const result = await tx.product.updateMany({
+        where: {
+          id: product.id,
+          businessId,
+          active: true,
+          stock: { gte: item.quantity },
+        },
+        data: { stock: { decrement: item.quantity } },
+      });
+
+      if (result.count === 0) {
+        // Re-lê o stock atual para dar uma mensagem precisa
+        const current = await tx.product.findUnique({
+          where: { id: product.id },
+          select: { name: true, stock: true },
+        });
         throw new SaleError(
           "INSUFFICIENT_STOCK",
-          `Stock insuficiente para o produto ${product.name}. Disponível: ${product.stock}`,
+          `Stock insuficiente para o produto ${current?.name ?? product.name}. Disponível: ${current?.stock ?? product.stock}`,
           400
         );
       }
@@ -115,15 +145,9 @@ export async function createSale(
         unitPrice,
         subtotal,
       });
-
-      // Baixa o stock imediatamente no âmbito da transação
-      await tx.product.update({
-        where: { id: product.id },
-        data: { stock: { decrement: item.quantity } },
-      });
     }
 
-    // Se passou por todos os itens sem falhar, cria a venda
+    // 4) Criar a venda (tudo dentro da mesma transação)
     const sale = await tx.sale.create({
       data: {
         businessId,
