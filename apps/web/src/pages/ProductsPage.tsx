@@ -4,8 +4,7 @@ import { PageHeader } from "../components/PageHeader";
 import { Modal } from "../components/Modal";
 import * as productsApi from "../features/products/products.api";
 import type { Product } from "../features/products/types";
-
-const kz = new Intl.NumberFormat("pt-AO", { style: "currency", currency: "AOA", maximumFractionDigits: 0 });
+import { kz } from "../lib/format";
 const EMPTY_FORM = { name: "", sku: "", price: "", cost: "", stock: "0", minStock: "5" };
 
 function StockBadge({ p }: { p: Product }) {

@@ -5,6 +5,7 @@ import { Modal } from "../components/Modal";
 import { Alert, EmptyState, Field, ListSkeleton } from "../components/ui";
 import { apiFetch } from "../lib/api";
 import { useAuth } from "../features/auth/AuthContext";
+import { kz } from "../lib/format";
 
 type OrderItem = { id: string; quantity: number; unitPrice: number; product: { name: string } };
 type Order = {
@@ -19,7 +20,6 @@ type Order = {
 };
 type EcomProduct = { id: string; name: string; price: number; stock: number };
 
-const kz = new Intl.NumberFormat("pt-AO", { style: "currency", currency: "AOA", maximumFractionDigits: 0 });
 const fmtDate = (iso: string) => new Date(iso).toLocaleDateString("pt-AO");
 
 const STATUS: Record<string, { label: string; cls: string }> = {

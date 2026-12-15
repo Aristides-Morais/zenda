@@ -5,8 +5,8 @@ import { Modal } from "../components/Modal";
 import { Alert, ConfirmDialog, EmptyState, Field, ListSkeleton, Pagination, RowActions, SearchInput } from "../components/ui";
 import * as expensesApi from "../features/expenses/expense.api";
 import type { Expense } from "../features/expenses/types";
+import { kz } from "../lib/format";
 
-const kz = new Intl.NumberFormat("pt-AO", { style: "currency", currency: "AOA", maximumFractionDigits: 0 });
 const CATEGORIES = ["Renda", "Salários", "Transporte", "Água e Luz", "Fornecedor", "Outro"];
 const today = () => new Date().toISOString().split("T")[0];
 const emptyForm = () => ({ description: "", amount: "", category: CATEGORIES[0], date: today() });

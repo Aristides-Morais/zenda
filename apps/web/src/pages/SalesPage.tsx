@@ -9,8 +9,8 @@ import * as customersApi from "../features/customers/customer.api";
 import type { Sale } from "../features/sales/types";
 import type { Product } from "../features/products/types";
 import type { Customer } from "../features/customers/types";
+import { kz } from "../lib/format";
 
-const kz = new Intl.NumberFormat("pt-AO", { style: "currency", currency: "AOA", maximumFractionDigits: 0 });
 const fmtDate = (iso: string) => new Date(iso).toLocaleDateString("pt-AO");
 
 type CartItem = { product: Product; quantity: number };

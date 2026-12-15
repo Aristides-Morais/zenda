@@ -101,7 +101,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
               end={"end" in rest ? rest.end : false}
               className={({ isActive }) =>
                 `flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors md:py-2 ${
-                  isActive ? "bg-zinc-900 text-white" : "text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900"
+                  isActive ? "bg-brand-600 text-white" : "text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900"
                 }`
               }
             >
