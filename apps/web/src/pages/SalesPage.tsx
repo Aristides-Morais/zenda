@@ -1,5 +1,8 @@
 import { useEffect, useState, type FormEvent } from "react";
+import { Plus, X } from "lucide-react";
 import { PageHeader } from "../components/PageHeader";
+import { Modal } from "../components/Modal";
+import { Alert, EmptyState, Field, ListSkeleton, Pagination } from "../components/ui";
 import * as salesApi from "../features/sales/sale.api";
 import * as productsApi from "../features/products/products.api";
 import * as customersApi from "../features/customers/customer.api";
@@ -7,37 +10,28 @@ import type { Sale } from "../features/sales/types";
 import type { Product } from "../features/products/types";
 import type { Customer } from "../features/customers/types";
 
-function formatKz(value: number): string {
-  return new Intl.NumberFormat("pt-AO", {
-    style: "currency",
-    currency: "AOA",
-    maximumFractionDigits: 0,
-  }).format(value);
-}
+const kz = new Intl.NumberFormat("pt-AO", { style: "currency", currency: "AOA", maximumFractionDigits: 0 });
+const fmtDate = (iso: string) => new Date(iso).toLocaleDateString("pt-AO");
 
-type CartItem = {
-  product: Product;
-  quantity: number;
-};
+type CartItem = { product: Product; quantity: number };
 
 export default function SalesPage() {
   const [sales, setSales] = useState<Sale[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
 
-  // Estados do Modal (Nova Venda)
-  const [isModalOpen, setIsModalOpen] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  
+  const [modalOpen, setModalOpen] = useState(false);
+  const [lookupLoading, setLookupLoading] = useState(false);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
-  
-  const [selectedCustomerId, setSelectedCustomerId] = useState<string>("");
-  const [selectedProductId, setSelectedProductId] = useState<string>("");
-  const [quantityToAdd, setQuantityToAdd] = useState<number>(1);
+  const [customerId, setCustomerId] = useState("");
+  const [productId, setProductId] = useState("");
+  const [qty, setQty] = useState("1");
   const [cart, setCart] = useState<CartItem[]>([]);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
 
   async function loadSales() {
     setLoading(true);
@@ -45,100 +39,81 @@ export default function SalesPage() {
       const res = await salesApi.listSales({ page, limit: 10 });
       setSales(res.data);
       setTotalPages(res.meta.totalPages);
+      setError(null);
     } catch (err) {
-      console.error(err);
+      setError(err instanceof Error ? err.message : "Não foi possível carregar as vendas.");
     } finally {
       setLoading(false);
     }
   }
 
   useEffect(() => {
-    loadSales();
-  }, [page]);
+  const t = setTimeout(loadSales, 0);
+  return () => clearTimeout(t);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+ }, [page]);
 
   async function openModal() {
-    setIsModalOpen(true);
-    setErrorMsg(null);
+    setModalOpen(true);
+    setFormError(null);
     setCart([]);
-    setSelectedCustomerId("");
-    setSelectedProductId("");
-    setQuantityToAdd(1);
-    
-    // Carrega clientes e produtos para os seletores
+    setCustomerId("");
+    setProductId("");
+    setQty("1");
+    setLookupLoading(true);
     try {
-      const [cRes, pRes] = await Promise.all([
+      const [c, p] = await Promise.all([
         customersApi.listCustomers({ limit: 100 }),
         productsApi.listProducts({ limit: 100 }),
       ]);
-      setCustomers(cRes.data);
-      setProducts(pRes.data);
-    } catch (err) {
-      console.error("Erro ao carregar dados para a venda", err);
+      setCustomers(c.data);
+      setProducts(p.data);
+    } catch {
+      setFormError("Não foi possível carregar clientes e produtos. Feche e tente novamente.");
+    } finally {
+      setLookupLoading(false);
     }
   }
 
-  function handleAddToCart() {
-    if (!selectedProductId) return;
-    const product = products.find((p) => p.id === selectedProductId);
-    if (!product) return;
+  function addToCart() {
+    const product = products.find((p) => p.id === productId);
+    if (!product) { setFormError("Escolha um produto."); return; }
+    const q = Math.floor(Number(qty));
+    if (!q || q < 1) { setFormError("Indique uma quantidade válida."); return; }
 
-    if (quantityToAdd > product.stock) {
-      setErrorMsg(`Stock insuficiente. Apenas ${product.stock} disponíveis.`);
+    const inCart = cart.find((i) => i.product.id === product.id)?.quantity ?? 0;
+    if (inCart + q > product.stock) {
+      setFormError(`Stock insuficiente. Ainda pode adicionar ${Math.max(product.stock - inCart, 0)} un.`);
       return;
     }
 
-    const existing = cart.find((item) => item.product.id === product.id);
-    if (existing) {
-      if (existing.quantity + quantityToAdd > product.stock) {
-        setErrorMsg(`Stock insuficiente. Apenas ${product.stock} disponíveis.`);
-        return;
-      }
-      setCart(
-        cart.map((item) =>
-          item.product.id === product.id
-            ? { ...item, quantity: item.quantity + quantityToAdd }
-            : item
-        )
-      );
-    } else {
-      setCart([...cart, { product, quantity: quantityToAdd }]);
-    }
-
-    setSelectedProductId("");
-    setQuantityToAdd(1);
-    setErrorMsg(null);
+    setCart((prev) =>
+      inCart
+        ? prev.map((i) => (i.product.id === product.id ? { ...i, quantity: i.quantity + q } : i))
+        : [...prev, { product, quantity: q }]
+    );
+    setProductId("");
+    setQty("1");
+    setFormError(null);
   }
 
-  function handleRemoveFromCart(id: string) {
-    setCart(cart.filter((item) => item.product.id !== id));
-  }
+  const removeFromCart = (id: string) => setCart((prev) => prev.filter((i) => i.product.id !== id));
+  const total = cart.reduce((sum, i) => sum + i.product.price * i.quantity, 0);
 
-  const cartTotal = cart.reduce(
-    (acc, item) => acc + item.product.price * item.quantity,
-    0
-  );
-
-  async function handleSubmitSale(e: FormEvent) {
+  async function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    if (cart.length === 0) {
-      setErrorMsg("Adicione pelo menos um produto à venda.");
-      return;
-    }
-
+    if (cart.length === 0) { setFormError("Adicione pelo menos um produto."); return; }
     setSubmitting(true);
-    setErrorMsg(null);
+    setFormError(null);
     try {
       await salesApi.createSale({
-        customerId: selectedCustomerId || undefined,
-        items: cart.map((c) => ({
-          productId: c.product.id,
-          quantity: c.quantity,
-        })),
+        customerId: customerId || undefined,
+        items: cart.map((i) => ({ productId: i.product.id, quantity: i.quantity })),
       });
-      setIsModalOpen(false);
+      setModalOpen(false);
       loadSales();
-    } catch (err: any) {
-      setErrorMsg(err.message || "Erro ao registar venda");
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : "Não foi possível registar a venda.");
     } finally {
       setSubmitting(false);
     }
@@ -149,205 +124,129 @@ export default function SalesPage() {
       <PageHeader
         title="Vendas"
         subtitle="Histórico de transações"
-        actions={
-          <button
-            onClick={openModal}
-            className="bg-zinc-900 text-white text-sm font-medium px-4 py-2 rounded-lg hover:bg-zinc-800 transition-colors"
-          >
-            + Nova Venda
-          </button>
-        }
+        actions={<button onClick={openModal} className="btn-primary"><Plus className="h-4 w-4" /> Nova venda</button>}
       />
 
-      <div className="p-8">
-        <div className="bg-white rounded-xl border border-zinc-200 overflow-hidden">
+      <div className="p-4 md:p-8">
+        <div className="card overflow-hidden">
           {loading ? (
-            <div className="py-12 text-center text-sm text-zinc-500">A carregar...</div>
+            <ListSkeleton />
+          ) : error ? (
+            <div className="px-6 py-12 text-center text-sm text-red-600">{error}</div>
           ) : sales.length === 0 ? (
-            <div className="py-12 text-center text-sm text-zinc-500">
-              Nenhuma venda registada.
-            </div>
+            <EmptyState
+              title="Ainda não há vendas"
+              text="Registe a primeira venda e o stock é atualizado automaticamente."
+              action={<button onClick={openModal} className="btn-primary">Registar venda</button>}
+            />
           ) : (
-            <table className="w-full text-left text-sm">
-              <thead className="bg-zinc-50 text-zinc-500 text-xs uppercase tracking-wide">
-                <tr>
-                  <th className="px-5 py-3 font-medium">Data</th>
-                  <th className="px-5 py-3 font-medium">Cliente</th>
-                  <th className="px-5 py-3 font-medium">Vendedor</th>
-                  <th className="px-5 py-3 font-medium text-center">Itens</th>
-                  <th className="px-5 py-3 font-medium text-right">Total</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-zinc-200">
+            <>
+              <ul className="divide-y divide-zinc-100 md:hidden">
                 {sales.map((s) => (
-                  <tr key={s.id} className="hover:bg-zinc-50">
-                    <td className="px-5 py-3 text-zinc-600">
-                      {new Date(s.createdAt).toLocaleDateString("pt-AO")}
-                    </td>
-                    <td className="px-5 py-3 font-medium text-zinc-900">
-                      {s.customer?.name || "Consumidor Final"}
-                    </td>
-                    <td className="px-5 py-3 text-zinc-600">{s.user?.name}</td>
-                    <td className="px-5 py-3 text-center text-zinc-600">
-                      {s._count?.items || 0}
-                    </td>
-                    <td className="px-5 py-3 text-right font-semibold text-zinc-900">
-                      {formatKz(s.total)}
-                    </td>
-                  </tr>
+                  <li key={s.id} className="flex items-start justify-between gap-3 p-4">
+                    <div className="min-w-0">
+                      <p className="truncate font-medium text-zinc-900">{s.customer?.name || "Consumidor final"}</p>
+                      <p className="text-xs text-zinc-500">
+                        {fmtDate(s.createdAt)} · {s._count?.items || 0} item(ns){s.user?.name ? ` · ${s.user.name}` : ""}
+                      </p>
+                    </div>
+                    <span className="shrink-0 font-semibold tabular-nums">{kz.format(s.total)}</span>
+                  </li>
                 ))}
-              </tbody>
-            </table>
+              </ul>
+
+              <table className="hidden w-full text-left text-sm md:table">
+                <thead className="bg-zinc-50 text-xs font-medium text-zinc-500">
+                  <tr>
+                    <th className="px-5 py-3">Data</th>
+                    <th className="px-5 py-3">Cliente</th>
+                    <th className="px-5 py-3">Vendedor</th>
+                    <th className="px-5 py-3 text-center">Itens</th>
+                    <th className="px-5 py-3 text-right">Total</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-zinc-100">
+                  {sales.map((s) => (
+                    <tr key={s.id} className="hover:bg-zinc-50/70">
+                      <td className="whitespace-nowrap px-5 py-3 text-zinc-600">{fmtDate(s.createdAt)}</td>
+                      <td className="px-5 py-3 font-medium text-zinc-900">{s.customer?.name || "Consumidor final"}</td>
+                      <td className="px-5 py-3 text-zinc-600">{s.user?.name}</td>
+                      <td className="px-5 py-3 text-center text-zinc-600">{s._count?.items || 0}</td>
+                      <td className="px-5 py-3 text-right font-semibold tabular-nums">{kz.format(s.total)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </>
           )}
 
-          <div className="px-5 py-3 border-t border-zinc-200 flex items-center justify-between text-sm">
-            <span className="text-zinc-500">
-              Página {page} de {totalPages}
-            </span>
-            <div className="flex gap-2">
-              <button
-                disabled={page === 1}
-                onClick={() => setPage((p) => p - 1)}
-                className="px-3 py-1 border border-zinc-300 rounded-md disabled:opacity-50"
-              >
-                Anterior
-              </button>
-              <button
-                disabled={page === totalPages}
-                onClick={() => setPage((p) => p + 1)}
-                className="px-3 py-1 border border-zinc-300 rounded-md disabled:opacity-50"
-              >
-                Próxima
-              </button>
-            </div>
-          </div>
+          <Pagination page={page} totalPages={totalPages} onChange={setPage} />
         </div>
       </div>
 
-      {/* Modal Nova Venda */}
-      {isModalOpen && (
-        <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50">
-          <div className="bg-white rounded-xl shadow-lg w-full max-w-2xl p-6">
-            <h2 className="text-lg font-semibold text-zinc-900 mb-4">Registar Venda</h2>
-            
-            {errorMsg && (
-              <div className="mb-4 rounded-lg bg-red-50 text-red-700 p-3 text-sm">
-                {errorMsg}
-              </div>
-            )}
+      <Modal open={modalOpen} onClose={() => setModalOpen(false)} title="Registar venda" size="lg">
+        <form onSubmit={handleSubmit} className="space-y-4">
+          {formError && <Alert>{formError}</Alert>}
 
-            <form onSubmit={handleSubmitSale}>
-              <div className="mb-4">
-                <label className="block text-sm font-medium text-zinc-700 mb-1">
-                  Cliente (Opcional)
-                </label>
-                <select
-                  value={selectedCustomerId}
-                  onChange={(e) => setSelectedCustomerId(e.target.value)}
-                  className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm focus:ring-2 focus:ring-zinc-900"
-                >
-                  <option value="">Consumidor Final</option>
-                  {customers.map((c) => (
-                    <option key={c.id} value={c.id}>{c.name}</option>
-                  ))}
-                </select>
-              </div>
+          <Field label="Cliente (opcional)">
+            <select value={customerId} onChange={(e) => setCustomerId(e.target.value)} className="input" disabled={lookupLoading}>
+              <option value="">Consumidor final</option>
+              {customers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+            </select>
+          </Field>
 
-              <div className="bg-zinc-50 border border-zinc-200 rounded-lg p-4 mb-4">
-                <div className="flex gap-2 items-end">
-                  <div className="flex-1">
-                    <label className="block text-xs font-medium text-zinc-700 mb-1">Produto</label>
-                    <select
-                      value={selectedProductId}
-                      onChange={(e) => setSelectedProductId(e.target.value)}
-                      className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm focus:ring-2 focus:ring-zinc-900"
-                    >
-                      <option value="">Selecione um produto...</option>
-                      {products.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.name} - {formatKz(p.price)} (Stock: {p.stock})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className="w-24">
-                    <label className="block text-xs font-medium text-zinc-700 mb-1">Qtd</label>
-                    <input
-                      type="number"
-                      min="1"
-                      value={quantityToAdd}
-                      onChange={(e) => setQuantityToAdd(Number(e.target.value))}
-                      className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm focus:ring-2 focus:ring-zinc-900"
-                    />
-                  </div>
-                  <button
-                    type="button"
-                    onClick={handleAddToCart}
-                    className="px-4 py-2 bg-zinc-900 text-white text-sm font-medium rounded-lg hover:bg-zinc-800"
-                  >
-                    Adicionar
-                  </button>
-                </div>
+          <div className="space-y-3 rounded-lg border border-zinc-200 bg-zinc-50 p-3 sm:p-4">
+            <Field label="Produto">
+              <select value={productId} onChange={(e) => setProductId(e.target.value)} className="input" disabled={lookupLoading}>
+                <option value="">{lookupLoading ? "A carregar…" : "Selecione um produto"}</option>
+                {products.filter((p) => p.stock > 0).map((p) => (
+                  <option key={p.id} value={p.id}>{p.name} · {kz.format(p.price)} · stock {p.stock}</option>
+                ))}
+              </select>
+            </Field>
+            <div className="flex items-end gap-3">
+              <div className="w-28">
+                <Field label="Quantidade">
+                  <input type="number" inputMode="numeric" min="1" value={qty} onChange={(e) => setQty(e.target.value)} className="input" />
+                </Field>
               </div>
-
-              {cart.length > 0 && (
-                <table className="w-full text-sm mb-4">
-                  <thead className="text-zinc-500 text-xs uppercase">
-                    <tr className="border-b border-zinc-200">
-                      <th className="text-left py-2">Produto</th>
-                      <th className="text-center py-2">Qtd</th>
-                      <th className="text-right py-2">Subtotal</th>
-                      <th className="text-right py-2"></th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {cart.map((item) => (
-                      <tr key={item.product.id} className="border-b border-zinc-100">
-                        <td className="py-2 text-zinc-900">{item.product.name}</td>
-                        <td className="py-2 text-center text-zinc-600">{item.quantity}</td>
-                        <td className="py-2 text-right font-medium">
-                          {formatKz(item.product.price * item.quantity)}
-                        </td>
-                        <td className="py-2 text-right">
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveFromCart(item.product.id)}
-                            className="text-red-500 text-xs hover:underline"
-                          >
-                            Remover
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-
-              <div className="flex items-center justify-between border-t border-zinc-200 pt-4">
-                <div className="text-lg font-semibold text-zinc-900">
-                  Total: {formatKz(cartTotal)}
-                </div>
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setIsModalOpen(false)}
-                    className="px-4 py-2 text-sm text-zinc-600 hover:bg-zinc-100 rounded-lg"
-                  >
-                    Cancelar
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={submitting || cart.length === 0}
-                    className="px-6 py-2 text-sm bg-emerald-600 text-white rounded-lg hover:bg-emerald-700 disabled:opacity-50"
-                  >
-                    {submitting ? "A processar..." : "Finalizar Venda"}
-                  </button>
-                </div>
-              </div>
-            </form>
+              <button type="button" onClick={addToCart} className="btn-secondary flex-1">Adicionar à venda</button>
+            </div>
           </div>
-        </div>
-      )}
+
+          {cart.length > 0 && (
+            <ul className="divide-y divide-zinc-100 rounded-lg border border-zinc-200">
+              {cart.map((i) => (
+                <li key={i.product.id} className="flex items-center justify-between gap-3 px-3 py-2.5 text-sm">
+                  <div className="min-w-0">
+                    <p className="truncate font-medium text-zinc-900">{i.product.name}</p>
+                    <p className="text-xs text-zinc-500">{i.quantity} × {kz.format(i.product.price)}</p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <span className="font-medium tabular-nums">{kz.format(i.product.price * i.quantity)}</span>
+                    <button type="button" onClick={() => removeFromCart(i.product.id)} aria-label={`Remover ${i.product.name}`} className="rounded-md p-1.5 text-zinc-400 hover:bg-red-50 hover:text-red-600">
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          <div className="flex flex-col gap-3 border-t border-zinc-200 pt-4 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <p className="text-xs text-zinc-500">Total</p>
+              <p className="text-xl font-semibold tabular-nums">{kz.format(total)}</p>
+            </div>
+            <div className="flex flex-col-reverse gap-2 sm:flex-row">
+              <button type="button" onClick={() => setModalOpen(false)} className="btn-secondary">Cancelar</button>
+              <button type="submit" disabled={submitting || cart.length === 0} className="btn-primary">
+                {submitting ? "A processar…" : "Finalizar venda"}
+              </button>
+            </div>
+          </div>
+        </form>
+      </Modal>
     </>
   );
 }

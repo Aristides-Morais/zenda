@@ -1,24 +1,48 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { NavLink, useNavigate } from "react-router-dom";
+import { CreditCard, LayoutDashboard, LogOut, Menu, Package, Receipt, ShoppingCart, Store, Users, X } from "lucide-react";
 import { useAuth } from "../features/auth/AuthContext";
+
+type Role = "OWNER" | "MANAGER" | "EMPLOYEE";
+
+const NAV = [
+  { to: "/", label: "Dashboard", icon: LayoutDashboard, end: true },
+  { to: "/produtos", label: "Produtos", icon: Package, roles: ["OWNER", "MANAGER"] },
+  { to: "/clientes", label: "Clientes", icon: Users },
+  { to: "/vendas", label: "Vendas", icon: ShoppingCart },
+  { to: "/despesas", label: "Despesas", icon: Receipt },
+  { to: "/kanda", label: "Loja Kanda", icon: Store, roles: ["OWNER", "MANAGER"] },
+  { to: "/faturacao", label: "Faturação", icon: CreditCard, roles: ["OWNER"] },
+] satisfies { to: string; label: string; icon: typeof Package; end?: boolean; roles?: Role[] }[];
+
+const ROLE_LABEL: Record<Role, string> = { OWNER: "Dono", MANAGER: "Gestor", EMPLOYEE: "Funcionário" };
+
+function Brand() {
+  return (
+    <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-600 text-sm font-bold text-white">Z</div>
+  );
+}
 
 export function AppLayout({ children }: { children: ReactNode }) {
   const { user, business, logout } = useAuth();
   const navigate = useNavigate();
-  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
 
-  const role = business?.role || "EMPLOYEE";
-  const isManagerOrOwner = role === "OWNER" || role === "MANAGER";
+  const role = (business?.role as Role) || "EMPLOYEE";
+  const items = NAV.filter((i) => !("roles" in i) || (i.roles as Role[]).includes(role));
 
-  const navItems = [
-    { to: "/", label: "Dashboard", exact: true, hidden: false },
-    { to: "/produtos", label: "Produtos", hidden: role === "EMPLOYEE" },
-    { to: "/clientes", label: "Clientes", hidden: false },
-    { to: "/vendas", label: "Vendas", hidden: false },
-    { to: "/despesas", label: "Despesas", hidden: false },
-    { to: "/kanda", label: "Loja Kanda", hidden: !isManagerOrOwner },
-    { to: "/faturacao", label: "Faturação", hidden: role !== "OWNER" },
-  ];
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMenuOpen(false);
+    };
+    document.addEventListener("keydown", onKey);
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.body.style.overflow = "";
+    };
+  }, [menuOpen]);
 
   async function handleLogout() {
     await logout();
@@ -26,68 +50,85 @@ export function AppLayout({ children }: { children: ReactNode }) {
   }
 
   return (
-    <div className="min-h-screen bg-zinc-50 flex flex-col md:flex-row">
-      <div className="md:hidden bg-white border-b border-zinc-200 px-4 h-16 flex items-center justify-between sticky top-0 z-40">
-        <div className="flex items-center gap-3">
-          <div className="w-8 h-8 rounded-lg bg-zinc-900 text-white flex items-center justify-center font-bold text-sm">Z</div>
-          <span className="font-semibold text-zinc-900">Zenda</span>
+    <div className="min-h-dvh md:flex">
+      {/* Barra superior (telemóvel) */}
+      <div className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-zinc-200 bg-white/90 px-4 pt-[env(safe-area-inset-top)] backdrop-blur md:hidden">
+        <div className="flex items-center gap-2.5">
+          <Brand />
+          <span className="font-semibold tracking-tight">Zenda</span>
         </div>
-        <button onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)} className="p-2 text-zinc-600 hover:bg-zinc-100 rounded-lg">
-          <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" /></svg>
+        <button
+          onClick={() => setMenuOpen(true)}
+          aria-label="Abrir menu"
+          aria-expanded={menuOpen}
+          className="-mr-2 rounded-lg p-2 text-zinc-600 hover:bg-zinc-100"
+        >
+          <Menu className="h-6 w-6" />
         </button>
       </div>
 
-      {isMobileMenuOpen && (
-        <div className="fixed inset-0 bg-black/40 z-40 md:hidden" onClick={() => setIsMobileMenuOpen(false)} />
-      )}
+      {menuOpen && <div className="fixed inset-0 z-40 bg-zinc-950/40 md:hidden" onClick={() => setMenuOpen(false)} aria-hidden />}
 
-      <aside className={`
-        fixed inset-y-0 left-0 z-50 w-60 bg-white border-r border-zinc-200 flex flex-col transition-transform duration-300
-        md:static md:translate-x-0
-        ${isMobileMenuOpen ? "translate-x-0" : "-translate-x-full"}
-      `}>
-        <div className="h-16 px-5 flex items-center gap-3 border-b border-zinc-200">
-          <div className="w-8 h-8 rounded-lg bg-zinc-900 text-white flex items-center justify-center font-bold text-sm">Z</div>
-          <div className="min-w-0">
-            <div className="font-semibold text-zinc-900 leading-tight">Zenda</div>
-            <div className="text-xs text-zinc-500 truncate flex items-center gap-1">
-              {business?.name ?? "—"}
-              {business?.plan === "PRO" && (
-                <span className="bg-emerald-100 text-emerald-700 text-[10px] font-bold px-1 rounded">PRO</span>
-              )}
+      <aside
+        className={`fixed inset-y-0 left-0 z-50 flex w-72 flex-col border-r border-zinc-200 bg-white transition-transform duration-200
+          md:sticky md:top-0 md:h-dvh md:w-64 md:shrink-0 md:translate-x-0
+          ${menuOpen ? "translate-x-0" : "-translate-x-full"}`}
+      >
+        <div className="flex h-14 items-center justify-between border-b border-zinc-200 px-4 md:h-16 md:px-5">
+          <div className="flex min-w-0 items-center gap-3">
+            <Brand />
+            <div className="min-w-0">
+              <div className="font-semibold leading-tight tracking-tight">Zenda</div>
+              <div className="flex items-center gap-1.5 truncate text-xs text-zinc-500">
+                <span className="truncate">{business?.name ?? "—"}</span>
+                {business?.plan === "PRO" && (
+                  <span className="rounded bg-brand-50 px-1.5 py-px text-[10px] font-semibold text-brand-600">PRO</span>
+                )}
+              </div>
             </div>
           </div>
+          <button onClick={() => setMenuOpen(false)} aria-label="Fechar menu" className="-mr-2 rounded-lg p-2 text-zinc-500 hover:bg-zinc-100 md:hidden">
+            <X className="h-5 w-5" />
+          </button>
         </div>
 
-        <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
-          {navItems.filter(item => !item.hidden).map((item) => (
+        <nav className="flex-1 space-y-0.5 overflow-y-auto p-3" aria-label="Principal">
+          {items.map(({ to, label, icon: Icon, ...rest }) => (
             <NavLink
-              key={item.to}
-              to={item.to}
-              end={item.exact}
-              onClick={() => setIsMobileMenuOpen(false)}
+              key={to}
+              to={to}
+              onClick={() => setMenuOpen(false)}
+              end={"end" in rest ? rest.end : false}
               className={({ isActive }) =>
-                `block rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
-                  isActive ? "bg-zinc-900 text-white" : "text-zinc-700 hover:bg-zinc-100"
+                `flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors md:py-2 ${
+                  isActive ? "bg-zinc-900 text-white" : "text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900"
                 }`
               }
             >
-              {item.label}
+              <Icon className="h-[18px] w-[18px] shrink-0" />
+              {label}
             </NavLink>
           ))}
         </nav>
 
-        <div className="p-3 border-t border-zinc-200">
-          <div className="px-3 py-2">
-            <div className="text-sm font-medium text-zinc-900 truncate">{user?.name}</div>
-            <div className="text-xs text-zinc-500 truncate">{user?.email}</div>
-            <div className="text-[10px] font-bold text-zinc-400 mt-1 uppercase">{role}</div>
+        <div className="border-t border-zinc-200 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+          <div className="flex items-center gap-3 px-2 py-2">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-zinc-100 text-sm font-semibold text-zinc-700">
+              {user?.name?.charAt(0).toUpperCase() ?? "?"}
+            </div>
+            <div className="min-w-0">
+              <div className="truncate text-sm font-medium">{user?.name}</div>
+              <div className="truncate text-xs text-zinc-500">{ROLE_LABEL[role]} · {user?.email}</div>
+            </div>
           </div>
-          <button onClick={handleLogout} className="w-full text-left rounded-lg px-3 py-2 text-sm text-zinc-700 hover:bg-zinc-100 transition-colors">Sair</button>
+          <button onClick={handleLogout} className="mt-1 flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-zinc-600 hover:bg-zinc-100 md:py-2">
+            <LogOut className="h-[18px] w-[18px]" />
+            Terminar sessão
+          </button>
         </div>
       </aside>
 
-      <main className="flex-1 min-w-0 flex flex-col">{children}</main>
+      <main className="flex min-w-0 flex-1 flex-col">{children}</main>
     </div>
   );
 }

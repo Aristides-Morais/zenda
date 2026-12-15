@@ -21,7 +21,9 @@ export default function RegisterPage() {
     try {
       await register({ name, email, password, businessName });
       navigate("/", { replace: true });
-    } catch (err: any) {
+    } catch (error) {
+      const err = error as { details?: Record<string, string[]>; message?: string };
+      setError(err instanceof Error ? err.message : "Não foi possível criar a conta.");
       // Lógica para extrair a mensagem exata do Zod
       if (err.details) {
         const firstField = Object.keys(err.details)[0];

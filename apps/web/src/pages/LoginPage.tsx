@@ -1,6 +1,14 @@
 import { type FormEvent, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import { Eye, EyeOff } from "lucide-react";
 import { useAuth } from "../features/auth/AuthContext";
+import { Alert } from "../components/ui";
+
+const POINTS = [
+  "Vendas e stock sempre atualizados",
+  "Despesas e lucro num só painel",
+  "Feito para pequenos negócios em Angola",
+];
 
 export default function LoginPage() {
   const { login } = useAuth();
@@ -8,6 +16,7 @@ export default function LoginPage() {
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -19,82 +28,100 @@ export default function LoginPage() {
       await login({ email, password });
       navigate("/", { replace: true });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Erro ao entrar");
+      setError(err instanceof Error ? err.message : "Não foi possível entrar. Tente novamente.");
     } finally {
       setSubmitting(false);
     }
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-zinc-50 px-4">
-      <div className="w-full max-w-md">
-        <div className="flex items-center gap-3 mb-8 justify-center">
-          <div className="w-10 h-10 rounded-lg bg-zinc-900 text-white flex items-center justify-center font-bold text-lg">
-            Z
-          </div>
-          <h1 className="text-2xl font-semibold text-zinc-900">Zenda</h1>
+    <div className="min-h-dvh lg:grid lg:grid-cols-2">
+      {/* Painel de marca (apenas ecrãs largos) */}
+      <aside className="hidden flex-col justify-between bg-zinc-900 p-12 text-white lg:flex">
+        <div className="flex items-center gap-3">
+          <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-brand-600 font-bold">Z</div>
+          <span className="text-lg font-semibold tracking-tight">Zenda</span>
         </div>
+        <div>
+          <h2 className="max-w-md text-4xl font-semibold leading-tight tracking-tight">
+            Saiba quanto o seu negócio realmente lucra.
+          </h2>
+          <ul className="mt-8 space-y-3 text-zinc-300">
+            {POINTS.map((p) => (
+              <li key={p} className="flex items-center gap-3">
+                <span className="h-1.5 w-1.5 rounded-full bg-brand-600" />
+                {p}
+              </li>
+            ))}
+          </ul>
+        </div>
+        <p className="text-sm text-zinc-500">© {new Date().getFullYear()} Zenda</p>
+      </aside>
 
-        <div className="bg-white rounded-xl border border-zinc-200 shadow-sm p-8">
-          <h2 className="text-xl font-semibold text-zinc-900 mb-1">Entrar</h2>
-          <p className="text-sm text-zinc-500 mb-6">
-            Bem-vindo de volta. Introduza os seus dados.
-          </p>
+      <main className="flex min-h-dvh items-center justify-center px-4 py-10 sm:px-8">
+        <div className="w-full max-w-sm">
+          <div className="mb-8 flex items-center gap-3 lg:hidden">
+            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-brand-600 font-bold text-white">Z</div>
+            <span className="text-lg font-semibold tracking-tight">Zenda</span>
+          </div>
 
-          {error && (
-            <div className="mb-4 rounded-lg bg-red-50 border border-red-200 px-4 py-3 text-sm text-red-700">
-              {error}
-            </div>
-          )}
+          <h1 className="text-2xl font-semibold tracking-tight text-zinc-900">Entrar na sua conta</h1>
+          <p className="mt-1.5 text-sm text-zinc-500">Introduza o seu email e a sua password.</p>
 
-          <form onSubmit={handleSubmit} className="space-y-4">
+          <form onSubmit={handleSubmit} className="mt-8 space-y-4" noValidate={false}>
+            {error && <Alert>{error}</Alert>}
+
             <div>
-              <label className="block text-sm font-medium text-zinc-700 mb-1.5">
-                Email
-              </label>
+              <label htmlFor="email" className="label">Email</label>
               <input
+                id="email"
                 type="email"
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm text-zinc-900 placeholder-zinc-400 focus:outline-none focus:ring-2 focus:ring-zinc-900 focus:border-transparent"
+                className="input"
                 placeholder="o.seu@email.com"
                 autoComplete="email"
+                inputMode="email"
+                autoCapitalize="none"
               />
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-zinc-700 mb-1.5">
-                Password
-              </label>
-              <input
-                type="password"
-                required
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm text-zinc-900 placeholder-zinc-400 focus:outline-none focus:ring-2 focus:ring-zinc-900 focus:border-transparent"
-                placeholder="••••••••"
-                autoComplete="current-password"
-              />
+              <label htmlFor="password" className="label">Password</label>
+              <div className="relative">
+                <input
+                  id="password"
+                  type={showPassword ? "text" : "password"}
+                  required
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  className="input pr-11"
+                  placeholder="••••••••"
+                  autoComplete="current-password"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((v) => !v)}
+                  aria-label={showPassword ? "Esconder password" : "Mostrar password"}
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded-md p-2 text-zinc-400 hover:text-zinc-700"
+                >
+                  {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
             </div>
 
-            <button
-              type="submit"
-              disabled={submitting}
-              className="w-full rounded-lg bg-zinc-900 text-white text-sm font-medium py-2.5 hover:bg-zinc-800 disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
-            >
-              {submitting ? "A entrar..." : "Entrar"}
+            <button type="submit" disabled={submitting} className="btn-primary w-full py-3!">
+              {submitting ? "A entrar…" : "Entrar"}
             </button>
           </form>
-        </div>
 
-        <p className="text-center text-sm text-zinc-500 mt-6">
-          Ainda não tem conta?{" "}
-          <Link to="/register" className="text-zinc-900 font-medium hover:underline">
-            Criar conta
-          </Link>
-        </p>
-      </div>
+          <p className="mt-8 text-center text-sm text-zinc-500">
+            Ainda não tem conta?{" "}
+            <Link to="/register" className="font-medium text-zinc-900 hover:underline">Criar conta</Link>
+          </p>
+        </div>
+      </main>
     </div>
   );
 }

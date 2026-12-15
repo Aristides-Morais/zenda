@@ -4,13 +4,25 @@ import { apiFetch } from "../lib/api";
 import { useAuth } from "../features/auth/AuthContext";
 
 export default function BillingPage() {
-  const { business } = useAuth();
+  const { business } = useAuth(); // <-- Declarado apenas uma vez aqui
   const [loading, setLoading] = useState(false);
   
   const urlParams = new URLSearchParams(window.location.search);
   const isSuccess = urlParams.get("success") === "true";
 
   const currentPlan = business?.plan || "FREE";
+
+  // BLOQUEIO DE SEGURANÇA (Apenas Dono vê)
+  if (business?.role !== "OWNER") {
+    return (
+      <div className="p-8 flex items-center justify-center min-h-[50vh]">
+        <div className="text-center bg-red-50 p-6 rounded-xl border border-red-200 max-w-md">
+          <h2 className="text-lg font-bold text-red-700 mb-2">Acesso Negado</h2>
+          <p className="text-sm text-red-600">Apenas o Dono do negócio pode gerir a faturação e os planos.</p>
+        </div>
+      </div>
+    );
+  }
 
   async function handleUpgrade() {
     setLoading(true);
@@ -19,24 +31,11 @@ export default function BillingPage() {
         method: "POST",
       });
       window.location.href = url; 
-    } catch (err) {
+    } catch {
       alert("Erro ao iniciar o pagamento.");
       setLoading(false);
     }
   }
-  const { business } = useAuth();
-
-// NOVO BLOQUEIO DE SEGURANÇA VISUAL
-if (business?.role !== "OWNER") {
-  return (
-    <div className="p-8 flex items-center justify-center min-h-[50vh]">
-      <div className="text-center bg-red-50 p-6 rounded-xl border border-red-200 max-w-md">
-        <h2 className="text-lg font-bold text-red-700 mb-2">Acesso Negado</h2>
-        <p className="text-sm text-red-600">Apenas o Dono do negócio pode gerir a faturação e os planos.</p>
-      </div>
-    </div>
-  );
-}
 
   return (
     <>

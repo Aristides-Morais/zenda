@@ -1,29 +1,48 @@
 import { useEffect, useState, type FormEvent } from "react";
+import { Plus, Search } from "lucide-react";
 import { PageHeader } from "../components/PageHeader";
+import { Modal } from "../components/Modal";
 import * as productsApi from "../features/products/products.api";
 import type { Product } from "../features/products/types";
 
-function formatKz(value: number): string {
-  return new Intl.NumberFormat("pt-AO", { style: "currency", currency: "AOA", maximumFractionDigits: 0 }).format(value);
+const kz = new Intl.NumberFormat("pt-AO", { style: "currency", currency: "AOA", maximumFractionDigits: 0 });
+const EMPTY_FORM = { name: "", sku: "", price: "", cost: "", stock: "0", minStock: "5" };
+
+function StockBadge({ p }: { p: Product }) {
+  const low = p.stock <= p.minStock;
+  return (
+    <span className={`inline-flex rounded-md px-2 py-0.5 text-xs font-medium ${low ? "bg-red-50 text-red-700" : "bg-emerald-50 text-emerald-700"}`}>
+      {p.stock} un.
+    </span>
+  );
+}
+
+function Field({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div>
+      <label className="label">{label}</label>
+      {children}
+    </div>
+  );
 }
 
 export default function ProductsPage() {
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
 
-  const [isModalOpen, setIsModalOpen] = useState(false);
-  const [editingProduct, setEditingProduct] = useState<Product | null>(null);
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editing, setEditing] = useState<Product | null>(null);
+  const [form, setForm] = useState(EMPTY_FORM);
+  const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  
-  // NOVO: Estado para o modal de apagar
-  const [productToDelete, setProductToDelete] = useState<Product | null>(null);
-  
-  const [formData, setFormData] = useState({ name: "", sku: "", price: "", cost: "", stock: "0", minStock: "5" });
+
+  const [toDelete, setToDelete] = useState<Product | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   async function loadProducts() {
     setLoading(true);
@@ -33,213 +52,216 @@ export default function ProductsPage() {
       setTotalPages(res.meta.totalPages);
       setError(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Erro ao carregar produtos");
+      setError(err instanceof Error ? err.message : "Não foi possível carregar os produtos.");
     } finally {
       setLoading(false);
     }
   }
 
-  useEffect(() => {
-    const timer = setTimeout(() => { loadProducts(); }, 300);
-    return () => clearTimeout(timer);
-  }, [search, page]);
+ useEffect(() => {
+  const t = setTimeout(loadProducts, 300);
+  return () => clearTimeout(t);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+}, [search, page]);
 
-  function handleOpenCreate() {
-    setEditingProduct(null);
-    setFormData({ name: "", sku: "", price: "", cost: "", stock: "0", minStock: "5" });
-    setIsModalOpen(true);
+  const set = (k: keyof typeof EMPTY_FORM) => (e: React.ChangeEvent<HTMLInputElement>) =>
+    setForm((f) => ({ ...f, [k]: e.target.value }));
+
+  function openCreate() {
+    setEditing(null);
+    setForm(EMPTY_FORM);
+    setFormError(null);
+    setModalOpen(true);
   }
 
-  function handleOpenEdit(product: Product) {
-    setEditingProduct(product);
-    setFormData({
-      name: product.name,
-      sku: product.sku || "",
-      price: product.price.toString(),
-      cost: product.cost.toString(),
-      stock: product.stock.toString(),
-      minStock: product.minStock.toString(),
+  function openEdit(p: Product) {
+    setEditing(p);
+    setForm({
+      name: p.name,
+      sku: p.sku || "",
+      price: String(p.price),
+      cost: String(p.cost),
+      stock: String(p.stock),
+      minStock: String(p.minStock),
     });
-    setIsModalOpen(true);
+    setFormError(null);
+    setModalOpen(true);
   }
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setSubmitting(true);
+    setFormError(null);
     try {
       const payload = {
-        name: formData.name,
-        sku: formData.sku || undefined,
-        price: Number(formData.price),
-        cost: Number(formData.cost),
-        stock: Number(formData.stock),
-        minStock: Number(formData.minStock),
+        name: form.name,
+        sku: form.sku || undefined,
+        price: Number(form.price),
+        cost: Number(form.cost),
+        stock: Number(form.stock),
+        minStock: Number(form.minStock),
       };
-
-      if (editingProduct) {
-        await productsApi.updateProduct(editingProduct.id, payload);
-      } else {
-        await productsApi.createProduct(payload);
-      }
-
-      setIsModalOpen(false);
+      if (editing) await productsApi.updateProduct(editing.id, payload);
+      else await productsApi.createProduct(payload);
+      setModalOpen(false);
       loadProducts();
-    } catch (err: any) {
-      if (err.code === "LIMIT_REACHED") {
-        alert(err.message);
-      } else {
-        alert(err instanceof Error ? err.message : "Erro ao guardar");
-      }
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : "Não foi possível guardar o produto.");
     } finally {
       setSubmitting(false);
     }
   }
 
-  // NOVO: Função de apagar real
   async function confirmDelete() {
-    if (!productToDelete) return;
+    if (!toDelete) return;
+    setDeleting(true);
+    setDeleteError(null);
     try {
-      await productsApi.deleteProduct(productToDelete.id);
-      setProductToDelete(null); // Fecha o modal
+      await productsApi.deleteProduct(toDelete.id);
+      setToDelete(null);
       loadProducts();
     } catch (err) {
-      alert("Erro ao apagar produto");
+      setDeleteError(err instanceof Error ? err.message : "Não foi possível apagar o produto.");
+    } finally {
+      setDeleting(false);
     }
   }
+
+  const RowActions = ({ p }: { p: Product }) => (
+    <div className="flex items-center gap-2">
+      <button onClick={() => openEdit(p)} className="btn-secondary !px-3 !py-1.5">Editar</button>
+      <button onClick={() => { setDeleteError(null); setToDelete(p); }} className="rounded-lg px-3 py-1.5 text-sm font-medium text-red-600 hover:bg-red-50">
+        Apagar
+      </button>
+    </div>
+  );
 
   return (
     <>
       <PageHeader
         title="Produtos"
-        subtitle="Gestão do catálogo e stock"
+        subtitle="Catálogo e controlo de stock"
         actions={
-          <button onClick={handleOpenCreate} className="bg-zinc-900 text-white text-sm font-medium px-4 py-2 rounded-lg hover:bg-zinc-800 transition-colors">
-            + Novo Produto
+          <button onClick={openCreate} className="btn-primary">
+            <Plus className="h-4 w-4" /> Novo produto
           </button>
         }
       />
 
-      <div className="p-8">
-        <div className="bg-white rounded-xl border border-zinc-200 overflow-hidden">
-          <div className="p-4 border-b border-zinc-200">
-            <input
-              type="text"
-              placeholder="Pesquisar por nome ou SKU..."
-              value={search}
-              onChange={(e) => { setSearch(e.target.value); setPage(1); }}
-              className="w-full max-w-md rounded-lg border border-zinc-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-zinc-900"
-            />
+      <div className="p-4 md:p-8">
+        <div className="card overflow-hidden">
+          <div className="border-b border-zinc-200 p-3 md:p-4">
+            <div className="relative max-w-md">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" />
+              <input
+                type="search"
+                placeholder="Pesquisar por nome ou SKU"
+                value={search}
+                onChange={(e) => { setSearch(e.target.value); setPage(1); }}
+                className="input pl-9"
+              />
+            </div>
           </div>
 
           {loading ? (
-            <div className="py-12 text-center text-sm text-zinc-500">A carregar...</div>
+            <div className="space-y-px" aria-busy="true">
+              {[0, 1, 2, 3, 4].map((i) => <div key={i} className="h-16 animate-pulse bg-zinc-50 md:h-14" />)}
+            </div>
           ) : error ? (
-            <div className="py-12 text-center text-sm text-red-500">{error}</div>
+            <div className="px-6 py-12 text-center text-sm text-red-600">{error}</div>
           ) : products.length === 0 ? (
-            <div className="py-12 text-center text-sm text-zinc-500">Nenhum produto encontrado.</div>
+            <div className="px-6 py-12 text-center">
+              <p className="text-sm font-medium text-zinc-900">{search ? "Nenhum resultado" : "Ainda não tem produtos"}</p>
+              <p className="mt-1 text-sm text-zinc-500">
+                {search ? "Tente outro nome ou SKU." : "Adicione o primeiro produto para começar a registar vendas."}
+              </p>
+              {!search && <button onClick={openCreate} className="btn-primary mt-4">Adicionar produto</button>}
+            </div>
           ) : (
-            <table className="w-full text-left text-sm">
-              <thead className="bg-zinc-50 text-zinc-500 text-xs uppercase tracking-wide">
-                <tr>
-                  <th className="px-5 py-3 font-medium">Produto</th>
-                  <th className="px-5 py-3 font-medium">SKU</th>
-                  <th className="px-5 py-3 font-medium">Preço</th>
-                  <th className="px-5 py-3 font-medium">Stock</th>
-                  <th className="px-5 py-3 font-medium text-right">Ações</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-zinc-200">
+            <>
+              {/* Telemóvel: cartões */}
+              <ul className="divide-y divide-zinc-100 md:hidden">
                 {products.map((p) => (
-                  <tr key={p.id} className="hover:bg-zinc-50">
-                    <td className="px-5 py-3 font-medium text-zinc-900">{p.name}</td>
-                    <td className="px-5 py-3 text-zinc-500">{p.sku || "—"}</td>
-                    <td className="px-5 py-3 text-zinc-900">{formatKz(p.price)}</td>
-                    <td className="px-5 py-3">
-                      <span className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-medium ${p.stock <= p.minStock ? "bg-red-50 text-red-700" : "bg-emerald-50 text-emerald-700"}`}>
-                        {p.stock} un.
-                      </span>
-                    </td>
-                    <td className="px-5 py-3 text-right">
-                      <div className="flex items-center justify-end gap-3">
-                        <button onClick={() => handleOpenEdit(p)} className="text-zinc-500 hover:text-zinc-900 text-sm font-medium">Editar</button>
-                        <button onClick={() => setProductToDelete(p)} className="text-red-500 hover:text-red-700 text-sm font-medium">Apagar</button>
+                  <li key={p.id} className="space-y-3 p-4">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="truncate font-medium text-zinc-900">{p.name}</p>
+                        <p className="text-xs text-zinc-500">{p.sku || "Sem SKU"}</p>
                       </div>
-                    </td>
-                  </tr>
+                      <StockBadge p={p} />
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold tabular-nums">{kz.format(p.price)}</span>
+                      <RowActions p={p} />
+                    </div>
+                  </li>
                 ))}
-              </tbody>
-            </table>
+              </ul>
+
+              {/* Desktop: tabela */}
+              <table className="hidden w-full text-left text-sm md:table">
+                <thead className="bg-zinc-50 text-xs font-medium text-zinc-500">
+                  <tr>
+                    <th className="px-5 py-3">Produto</th>
+                    <th className="px-5 py-3">SKU</th>
+                    <th className="px-5 py-3 text-right">Preço</th>
+                    <th className="px-5 py-3">Stock</th>
+                    <th className="px-5 py-3 text-right">Ações</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-zinc-100">
+                  {products.map((p) => (
+                    <tr key={p.id} className="hover:bg-zinc-50/70">
+                      <td className="px-5 py-3 font-medium text-zinc-900">{p.name}</td>
+                      <td className="px-5 py-3 text-zinc-500">{p.sku || "—"}</td>
+                      <td className="px-5 py-3 text-right tabular-nums">{kz.format(p.price)}</td>
+                      <td className="px-5 py-3"><StockBadge p={p} /></td>
+                      <td className="px-5 py-3"><div className="flex justify-end"><RowActions p={p} /></div></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </>
           )}
 
-          <div className="px-5 py-3 border-t border-zinc-200 flex items-center justify-between text-sm">
+          <div className="flex items-center justify-between border-t border-zinc-200 px-4 py-3 text-sm md:px-5">
             <span className="text-zinc-500">Página {page} de {totalPages}</span>
             <div className="flex gap-2">
-              <button disabled={page === 1} onClick={() => setPage((p) => p - 1)} className="px-3 py-1 border border-zinc-300 rounded-md disabled:opacity-50">Anterior</button>
-              <button disabled={page === totalPages} onClick={() => setPage((p) => p + 1)} className="px-3 py-1 border border-zinc-300 rounded-md disabled:opacity-50">Próxima</button>
+              <button disabled={page === 1} onClick={() => setPage((p) => p - 1)} className="btn-secondary !py-1.5">Anterior</button>
+              <button disabled={page >= totalPages} onClick={() => setPage((p) => p + 1)} className="btn-secondary !py-1.5">Seguinte</button>
             </div>
           </div>
         </div>
       </div>
 
-      {/* Modal de Criar/Editar */}
-      {isModalOpen && (
-        <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50">
-          <div className="bg-white rounded-xl shadow-lg w-full max-w-md p-6">
-            <h2 className="text-lg font-semibold text-zinc-900 mb-4">{editingProduct ? "Editar Produto" : "Novo Produto"}</h2>
-            <form onSubmit={handleSubmit} className="space-y-4">
-              <div>
-                <label className="block text-sm font-medium text-zinc-700 mb-1">Nome</label>
-                <input required value={formData.name} onChange={(e) => setFormData({ ...formData, name: e.target.value })} className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm focus:ring-2 focus:ring-zinc-900" />
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-zinc-700 mb-1">SKU (Opcional)</label>
-                <input value={formData.sku} onChange={(e) => setFormData({ ...formData, sku: e.target.value })} className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm focus:ring-2 focus:ring-zinc-900" />
-              </div>
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-sm font-medium text-zinc-700 mb-1">Preço (Kz)</label>
-                  <input type="number" required min="0" step="0.01" value={formData.price} onChange={(e) => setFormData({ ...formData, price: e.target.value })} className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm focus:ring-2 focus:ring-zinc-900" />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-zinc-700 mb-1">Custo (Kz)</label>
-                  <input type="number" required min="0" step="0.01" value={formData.cost} onChange={(e) => setFormData({ ...formData, cost: e.target.value })} className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm focus:ring-2 focus:ring-zinc-900" />
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-sm font-medium text-zinc-700 mb-1">Stock</label>
-                  <input type="number" required min="0" value={formData.stock} onChange={(e) => setFormData({ ...formData, stock: e.target.value })} className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm focus:ring-2 focus:ring-zinc-900" />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-zinc-700 mb-1">Stock Mínimo</label>
-                  <input type="number" required min="0" value={formData.minStock} onChange={(e) => setFormData({ ...formData, minStock: e.target.value })} className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm focus:ring-2 focus:ring-zinc-900" />
-                </div>
-              </div>
-              <div className="pt-2 flex justify-end gap-2">
-                <button type="button" onClick={() => setIsModalOpen(false)} className="px-4 py-2 text-sm text-zinc-600 hover:bg-zinc-100 rounded-lg">Cancelar</button>
-                <button type="submit" disabled={submitting} className="px-4 py-2 text-sm bg-zinc-900 text-white rounded-lg hover:bg-zinc-800 disabled:opacity-50">{submitting ? "A guardar..." : "Guardar"}</button>
-              </div>
-            </form>
+      <Modal open={modalOpen} onClose={() => setModalOpen(false)} title={editing ? "Editar produto" : "Novo produto"}>
+        <form onSubmit={handleSubmit} className="space-y-4">
+          {formError && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{formError}</div>}
+          <Field label="Nome"><input required value={form.name} onChange={set("name")} className="input" /></Field>
+          <Field label="SKU (opcional)"><input value={form.sku} onChange={set("sku")} className="input" /></Field>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Preço (Kz)"><input type="number" inputMode="decimal" required min="0" step="0.01" value={form.price} onChange={set("price")} className="input" /></Field>
+            <Field label="Custo (Kz)"><input type="number" inputMode="decimal" required min="0" step="0.01" value={form.cost} onChange={set("cost")} className="input" /></Field>
+            <Field label="Stock"><input type="number" inputMode="numeric" required min="0" value={form.stock} onChange={set("stock")} className="input" /></Field>
+            <Field label="Stock mínimo"><input type="number" inputMode="numeric" required min="0" value={form.minStock} onChange={set("minStock")} className="input" /></Field>
           </div>
-        </div>
-      )}
+          <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
+            <button type="button" onClick={() => setModalOpen(false)} className="btn-secondary">Cancelar</button>
+            <button type="submit" disabled={submitting} className="btn-primary">{submitting ? "A guardar…" : "Guardar produto"}</button>
+          </div>
+        </form>
+      </Modal>
 
-      {/* NOVO: Modal de Confirmação de Apagar */}
-      {productToDelete && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-[60]">
-          <div className="bg-white rounded-xl shadow-lg w-full max-w-sm p-6 text-center">
-            <div className="w-12 h-12 rounded-full bg-red-100 text-red-600 flex items-center justify-center mx-auto mb-4">
-              <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" /></svg>
-            </div>
-            <h3 className="text-lg font-bold text-zinc-900 mb-2">Apagar Produto</h3>
-            <p className="text-sm text-zinc-500 mb-6">Tem a certeza que deseja apagar o produto <strong>{productToDelete.name}</strong>? Esta ação não pode ser desfeita.</p>
-            <div className="flex gap-3 w-full">
-              <button onClick={() => setProductToDelete(null)} className="flex-1 py-2 text-sm font-medium text-zinc-700 bg-zinc-100 hover:bg-zinc-200 rounded-lg transition-colors">Cancelar</button>
-              <button onClick={confirmDelete} className="flex-1 py-2 text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded-lg transition-colors">Sim, apagar</button>
-            </div>
-          </div>
+      <Modal open={!!toDelete} onClose={() => setToDelete(null)} title="Apagar produto" size="sm">
+        <p className="text-sm text-zinc-600">
+          Vai apagar <strong className="text-zinc-900">{toDelete?.name}</strong>. Esta ação não pode ser desfeita.
+        </p>
+        {deleteError && <div role="alert" className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{deleteError}</div>}
+        <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+          <button onClick={() => setToDelete(null)} className="btn-secondary">Cancelar</button>
+          <button onClick={confirmDelete} disabled={deleting} className="btn-danger">{deleting ? "A apagar…" : "Apagar produto"}</button>
         </div>
-      )}
+      </Modal>
     </>
   );
 }

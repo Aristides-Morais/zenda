@@ -1,234 +1,209 @@
 import { useEffect, useState, type FormEvent } from "react";
+import { Plus } from "lucide-react";
 import { PageHeader } from "../components/PageHeader";
+import { Modal } from "../components/Modal";
+import { Alert, ConfirmDialog, EmptyState, Field, ListSkeleton, Pagination, RowActions, SearchInput } from "../components/ui";
 import * as expensesApi from "../features/expenses/expense.api";
 import type { Expense } from "../features/expenses/types";
 
-function formatKz(value: number): string {
-  return new Intl.NumberFormat("pt-AO", { style: "currency", currency: "AOA", maximumFractionDigits: 0 }).format(value);
-}
+const kz = new Intl.NumberFormat("pt-AO", { style: "currency", currency: "AOA", maximumFractionDigits: 0 });
+const CATEGORIES = ["Renda", "Salários", "Transporte", "Água e Luz", "Fornecedor", "Outro"];
+const today = () => new Date().toISOString().split("T")[0];
+const emptyForm = () => ({ description: "", amount: "", category: CATEGORIES[0], date: today() });
+const fmtDate = (iso: string) => new Date(iso).toLocaleDateString("pt-AO");
 
 export default function ExpensesPage() {
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
 
-  const [isModalOpen, setIsModalOpen] = useState(false);
-  const [editingExpense, setEditingExpense] = useState<Expense | null>(null);
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editing, setEditing] = useState<Expense | null>(null);
+  const [form, setForm] = useState(emptyForm());
+  const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  
-  // NOVO: Estado para o modal de apagar
-  const [expenseToDelete, setExpenseToDelete] = useState<Expense | null>(null);
 
-  const [formData, setFormData] = useState({
-    description: "",
-    amount: "",
-    category: "Renda",
-    date: new Date().toISOString().split("T")[0],
-  });
+  const [toDelete, setToDelete] = useState<Expense | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
-  async function loadExpenses() {
+  async function load() {
     setLoading(true);
     try {
       const res = await expensesApi.listExpenses({ q: search, page, limit: 10 });
       setExpenses(res.data);
       setTotalPages(res.meta.totalPages);
+      setError(null);
     } catch (err) {
-      console.error(err);
+      setError(err instanceof Error ? err.message : "Não foi possível carregar as despesas.");
     } finally {
       setLoading(false);
     }
   }
 
   useEffect(() => {
-    const timer = setTimeout(() => { loadExpenses(); }, 300);
-    return () => clearTimeout(timer);
+  const t = setTimeout(load, 300);
+  return () => clearTimeout(t);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [search, page]);
 
-  function handleOpenCreate() {
-    setEditingExpense(null);
-    setFormData({
-      description: "",
-      amount: "",
-      category: "Renda",
-      date: new Date().toISOString().split("T")[0],
-    });
-    setIsModalOpen(true);
+  const set = (k: keyof ReturnType<typeof emptyForm>) => (e: { target: { value: string } }) =>
+    setForm((f) => ({ ...f, [k]: e.target.value }));
+
+  function openCreate() {
+    setEditing(null);
+    setForm(emptyForm());
+    setFormError(null);
+    setModalOpen(true);
   }
 
-  function handleOpenEdit(expense: Expense) {
-    setEditingExpense(expense);
-    setFormData({
-      description: expense.description,
-      amount: expense.amount.toString(),
-      category: expense.category,
-      date: expense.date.split("T")[0],
-    });
-    setIsModalOpen(true);
+  function openEdit(x: Expense) {
+    setEditing(x);
+    setForm({ description: x.description, amount: String(x.amount), category: x.category, date: x.date.split("T")[0] });
+    setFormError(null);
+    setModalOpen(true);
   }
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setSubmitting(true);
+    setFormError(null);
     try {
       const payload = {
-        description: formData.description,
-        amount: Number(formData.amount),
-        category: formData.category,
-        date: new Date(formData.date).toISOString(),
+        description: form.description,
+        amount: Number(form.amount),
+        category: form.category,
+        date: new Date(form.date).toISOString(),
       };
-
-      if (editingExpense) {
-        await expensesApi.updateExpense(editingExpense.id, payload);
-      } else {
-        await expensesApi.createExpense(payload);
-      }
-      setIsModalOpen(false);
-      loadExpenses();
+      if (editing) await expensesApi.updateExpense(editing.id, payload);
+      else await expensesApi.createExpense(payload);
+      setModalOpen(false);
+      load();
     } catch (err) {
-      alert("Erro ao guardar despesa");
+      setFormError(err instanceof Error ? err.message : "Não foi possível guardar a despesa.");
     } finally {
       setSubmitting(false);
     }
   }
 
-  // NOVO: Função de apagar real
   async function confirmDelete() {
-    if (!expenseToDelete) return;
+    if (!toDelete) return;
+    setDeleting(true);
+    setDeleteError(null);
     try {
-      await expensesApi.deleteExpense(expenseToDelete.id);
-      setExpenseToDelete(null);
-      loadExpenses();
+      await expensesApi.deleteExpense(toDelete.id);
+      setToDelete(null);
+      load();
     } catch (err) {
-      alert("Erro ao apagar despesa");
+      setDeleteError(err instanceof Error ? err.message : "Não foi possível apagar a despesa.");
+    } finally {
+      setDeleting(false);
     }
   }
+
+  const askDelete = (x: Expense) => { setDeleteError(null); setToDelete(x); };
 
   return (
     <>
       <PageHeader
         title="Despesas"
-        subtitle="Gestão de custos operacionais"
-        actions={
-          <button onClick={handleOpenCreate} className="bg-zinc-900 text-white text-sm font-medium px-4 py-2 rounded-lg hover:bg-zinc-800">
-            + Nova Despesa
-          </button>
-        }
+        subtitle="Custos do seu negócio"
+        actions={<button onClick={openCreate} className="btn-primary"><Plus className="h-4 w-4" /> Nova despesa</button>}
       />
 
-      <div className="p-8">
-        <div className="bg-white rounded-xl border border-zinc-200 overflow-hidden">
-          <div className="p-4 border-b border-zinc-200">
-            <input
-              type="text"
-              placeholder="Pesquisar despesa..."
-              value={search}
-              onChange={(e) => { setSearch(e.target.value); setPage(1); }}
-              className="w-full max-w-md rounded-lg border border-zinc-300 px-3 py-2 text-sm focus:ring-2 focus:ring-zinc-900"
-            />
-          </div>
+      <div className="p-4 md:p-8">
+        <div className="card overflow-hidden">
+          <SearchInput value={search} onChange={(v) => { setSearch(v); setPage(1); }} placeholder="Pesquisar despesa" />
 
           {loading ? (
-            <div className="py-12 text-center text-sm text-zinc-500">A carregar...</div>
+            <ListSkeleton />
+          ) : error ? (
+            <div className="px-6 py-12 text-center text-sm text-red-600">{error}</div>
           ) : expenses.length === 0 ? (
-            <div className="py-12 text-center text-sm text-zinc-500">Nenhuma despesa encontrada.</div>
+            <EmptyState
+              title={search ? "Nenhum resultado" : "Ainda não registou despesas"}
+              text={search ? "Tente outra pesquisa." : "Registe rendas, salários e fornecedores para ver o lucro real no Dashboard."}
+              action={!search && <button onClick={openCreate} className="btn-primary">Registar despesa</button>}
+            />
           ) : (
-            <table className="w-full text-left text-sm">
-              <thead className="bg-zinc-50 text-zinc-500 text-xs uppercase tracking-wide">
-                <tr>
-                  <th className="px-5 py-3 font-medium">Data</th>
-                  <th className="px-5 py-3 font-medium">Descrição</th>
-                  <th className="px-5 py-3 font-medium">Categoria</th>
-                  <th className="px-5 py-3 font-medium text-right">Valor</th>
-                  <th className="px-5 py-3 font-medium text-right">Ações</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-zinc-200">
-                {expenses.map((e) => (
-                  <tr key={e.id} className="hover:bg-zinc-50">
-                    <td className="px-5 py-3 text-zinc-600">{new Date(e.date).toLocaleDateString("pt-AO")}</td>
-                    <td className="px-5 py-3 font-medium text-zinc-900">{e.description}</td>
-                    <td className="px-5 py-3 text-zinc-600">{e.category}</td>
-                    <td className="px-5 py-3 text-right font-semibold text-red-600">{formatKz(e.amount)}</td>
-                    <td className="px-5 py-3 text-right">
-                      <div className="flex items-center justify-end gap-3">
-                        <button onClick={() => handleOpenEdit(e)} className="text-zinc-500 hover:text-zinc-900 font-medium">Editar</button>
-                        <button onClick={() => setExpenseToDelete(e)} className="text-red-500 hover:text-red-700 font-medium">Apagar</button>
+            <>
+              <ul className="divide-y divide-zinc-100 md:hidden">
+                {expenses.map((x) => (
+                  <li key={x.id} className="space-y-3 p-4">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="truncate font-medium text-zinc-900">{x.description}</p>
+                        <p className="text-xs text-zinc-500">{x.category} · {fmtDate(x.date)}</p>
                       </div>
-                    </td>
-                  </tr>
+                      <span className="shrink-0 font-semibold tabular-nums text-red-600">{kz.format(x.amount)}</span>
+                    </div>
+                    <RowActions onEdit={() => openEdit(x)} onDelete={() => askDelete(x)} />
+                  </li>
                 ))}
-              </tbody>
-            </table>
+              </ul>
+
+              <table className="hidden w-full text-left text-sm md:table">
+                <thead className="bg-zinc-50 text-xs font-medium text-zinc-500">
+                  <tr>
+                    <th className="px-5 py-3">Data</th>
+                    <th className="px-5 py-3">Descrição</th>
+                    <th className="px-5 py-3">Categoria</th>
+                    <th className="px-5 py-3 text-right">Valor</th>
+                    <th className="px-5 py-3 text-right">Ações</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-zinc-100">
+                  {expenses.map((x) => (
+                    <tr key={x.id} className="hover:bg-zinc-50/70">
+                      <td className="whitespace-nowrap px-5 py-3 text-zinc-600">{fmtDate(x.date)}</td>
+                      <td className="px-5 py-3 font-medium text-zinc-900">{x.description}</td>
+                      <td className="px-5 py-3 text-zinc-600">{x.category}</td>
+                      <td className="px-5 py-3 text-right font-semibold tabular-nums text-red-600">{kz.format(x.amount)}</td>
+                      <td className="px-5 py-3"><div className="flex justify-end"><RowActions onEdit={() => openEdit(x)} onDelete={() => askDelete(x)} /></div></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </>
           )}
 
-          <div className="px-5 py-3 border-t border-zinc-200 flex items-center justify-between text-sm">
-            <span className="text-zinc-500">Página {page} de {totalPages}</span>
-            <div className="flex gap-2">
-              <button disabled={page === 1} onClick={() => setPage(p => p - 1)} className="px-3 py-1 border border-zinc-300 rounded-md disabled:opacity-50">Anterior</button>
-              <button disabled={page === totalPages} onClick={() => setPage(p => p + 1)} className="px-3 py-1 border border-zinc-300 rounded-md disabled:opacity-50">Próxima</button>
-            </div>
-          </div>
+          <Pagination page={page} totalPages={totalPages} onChange={setPage} />
         </div>
       </div>
 
-      {/* Modal de Criar/Editar */}
-      {isModalOpen && (
-        <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50">
-          <div className="bg-white rounded-xl shadow-lg w-full max-w-md p-6">
-            <h2 className="text-lg font-semibold text-zinc-900 mb-4">{editingExpense ? "Editar Despesa" : "Nova Despesa"}</h2>
-            <form onSubmit={handleSubmit} className="space-y-4">
-              <div>
-                <label className="block text-sm font-medium text-zinc-700 mb-1">Descrição</label>
-                <input required value={formData.description} onChange={(e) => setFormData({ ...formData, description: e.target.value })} className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm focus:ring-2 focus:ring-zinc-900" />
-              </div>
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-sm font-medium text-zinc-700 mb-1">Valor (Kz)</label>
-                  <input type="number" required min="0" step="0.01" value={formData.amount} onChange={(e) => setFormData({ ...formData, amount: e.target.value })} className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm focus:ring-2 focus:ring-zinc-900" />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-zinc-700 mb-1">Data</label>
-                  <input type="date" required value={formData.date} onChange={(e) => setFormData({ ...formData, date: e.target.value })} className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm focus:ring-2 focus:ring-zinc-900" />
-                </div>
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-zinc-700 mb-1">Categoria</label>
-                <select value={formData.category} onChange={(e) => setFormData({ ...formData, category: e.target.value })} className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm focus:ring-2 focus:ring-zinc-900">
-                  <option value="Renda">Renda</option>
-                  <option value="Salários">Salários</option>
-                  <option value="Transporte">Transporte</option>
-                  <option value="Água e Luz">Água e Luz</option>
-                  <option value="Fornecedor">Fornecedor</option>
-                  <option value="Outro">Outro</option>
-                </select>
-              </div>
-              <div className="pt-2 flex justify-end gap-2">
-                <button type="button" onClick={() => setIsModalOpen(false)} className="px-4 py-2 text-sm text-zinc-600 hover:bg-zinc-100 rounded-lg">Cancelar</button>
-                <button type="submit" disabled={submitting} className="px-4 py-2 text-sm bg-zinc-900 text-white rounded-lg hover:bg-zinc-800 disabled:opacity-50">{submitting ? "A guardar..." : "Guardar"}</button>
-              </div>
-            </form>
+      <Modal open={modalOpen} onClose={() => setModalOpen(false)} title={editing ? "Editar despesa" : "Nova despesa"}>
+        <form onSubmit={handleSubmit} className="space-y-4">
+          {formError && <Alert>{formError}</Alert>}
+          <Field label="Descrição"><input required maxLength={160} value={form.description} onChange={set("description")} className="input" autoComplete="off" /></Field>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Valor (Kz)"><input type="number" inputMode="decimal" required min="0" step="0.01" value={form.amount} onChange={set("amount")} className="input" /></Field>
+            <Field label="Data"><input type="date" required value={form.date} onChange={set("date")} className="input" /></Field>
           </div>
-        </div>
-      )}
+          <Field label="Categoria">
+            <select value={form.category} onChange={set("category")} className="input">
+              {CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
+            </select>
+          </Field>
+          <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
+            <button type="button" onClick={() => setModalOpen(false)} className="btn-secondary">Cancelar</button>
+            <button type="submit" disabled={submitting} className="btn-primary">{submitting ? "A guardar…" : "Guardar despesa"}</button>
+          </div>
+        </form>
+      </Modal>
 
-      {/* NOVO: Modal de Confirmação de Apagar */}
-      {expenseToDelete && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-[60]">
-          <div className="bg-white rounded-xl shadow-lg w-full max-w-sm p-6 text-center">
-            <div className="w-12 h-12 rounded-full bg-red-100 text-red-600 flex items-center justify-center mx-auto mb-4">
-              <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" /></svg>
-            </div>
-            <h3 className="text-lg font-bold text-zinc-900 mb-2">Apagar Despesa</h3>
-            <p className="text-sm text-zinc-500 mb-6">Tem a certeza que deseja apagar a despesa <strong>{expenseToDelete.description}</strong>?</p>
-            <div className="flex gap-3 w-full">
-              <button onClick={() => setExpenseToDelete(null)} className="flex-1 py-2 text-sm font-medium text-zinc-700 bg-zinc-100 hover:bg-zinc-200 rounded-lg transition-colors">Cancelar</button>
-              <button onClick={confirmDelete} className="flex-1 py-2 text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded-lg transition-colors">Sim, apagar</button>
-            </div>
-          </div>
-        </div>
-      )}
+      <ConfirmDialog
+        open={!!toDelete}
+        title="Apagar despesa"
+        message={<>Vai apagar <strong className="text-zinc-900">{toDelete?.description}</strong>. O lucro estimado será recalculado.</>}
+        confirmLabel="Apagar despesa"
+        loading={deleting}
+        error={deleteError}
+        onConfirm={confirmDelete}
+        onClose={() => setToDelete(null)}
+      />
     </>
   );
 }
