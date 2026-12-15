@@ -24,7 +24,7 @@ export const checkoutSchema = z.object({
       productId: z.string().min(1),
       quantity: z.number().int().positive().max(100, "Quantidade máxima excedida por item"),
     })
-  ).min(1, "O carrinho está vazio"),
+    ).min(1, "O carrinho está vazio").max(30, "Demasiados produtos no pedido"),
 });
 
 export type CreateEcomProductInput = z.infer<typeof createEcomProductSchema>;

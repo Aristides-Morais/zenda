@@ -8,6 +8,8 @@ export class EcomError extends Error {
   }
 }
 
+type OrderStatusValue = "PENDING" | "PAID" | "SHIPPED" | "DELIVERED" | "CANCELLED";
+
 // --- LADO PÚBLICO (STORE) ---
 
 export async function getPublicStore(businessId: string) {
@@ -27,37 +29,51 @@ export async function getPublicStore(businessId: string) {
     orderBy: { createdAt: "desc" },
   });
 
-  return { 
-    businessName: business.name, 
-    categories, 
-    // A CORREÇÃO: Forçar o preço a ser um número (Number)
-    products: products.map(p => ({ ...p, price: Number(p.price) })) 
+  return {
+    businessName: business.name,
+    categories,
+    products: products.map((p) => ({ ...p, price: Number(p.price) })),
   };
 }
 
 export async function processCheckout(input: CheckoutInput) {
+  // Junta linhas repetidas do mesmo produto (evita contornar o limite por linha)
+  const wanted = new Map<string, number>();
+  for (const item of input.items) {
+    wanted.set(item.productId, (wanted.get(item.productId) ?? 0) + item.quantity);
+  }
+
   return prisma.$transaction(async (tx) => {
     let total = 0;
-    const orderItemsData = [];
+    const orderItemsData: Array<{ productId: string; quantity: number; unitPrice: number }> = [];
 
-    for (const item of input.items) {
+    for (const [productId, quantity] of wanted) {
+      if (quantity > 100) {
+        throw new EcomError("QUANTITY_LIMIT", "Quantidade máxima excedida para um produto", 400);
+      }
+
       const product = await tx.ecomProduct.findFirst({
-        where: { id: item.productId, businessId: input.businessId, active: true },
+        where: { id: productId, businessId: input.businessId, active: true },
       });
-
       if (!product) throw new EcomError("PRODUCT_NOT_FOUND", "Produto não encontrado", 404);
-      if (product.stock < item.quantity) {
+
+      // Descontar o stock é atómico: dois pedidos ao mesmo tempo nunca deixam o stock negativo
+      const updated = await tx.ecomProduct.updateMany({
+        where: {
+          id: product.id,
+          businessId: input.businessId,
+          active: true,
+          stock: { gte: quantity },
+        },
+        data: { stock: { decrement: quantity } },
+      });
+      if (updated.count === 0) {
         throw new EcomError("INSUFFICIENT_STOCK", `Stock insuficiente para ${product.name}`, 400);
       }
 
       const unitPrice = Number(product.price);
-      total += unitPrice * item.quantity;
-      orderItemsData.push({ productId: product.id, quantity: item.quantity, unitPrice });
-
-      await tx.ecomProduct.update({
-        where: { id: product.id },
-        data: { stock: { decrement: item.quantity } },
-      });
+      total += unitPrice * quantity;
+      orderItemsData.push({ productId: product.id, quantity, unitPrice });
     }
 
     const order = await tx.order.create({
@@ -90,10 +106,18 @@ export async function listAdminProducts(businessId: string) {
     include: { category: { select: { name: true } } },
     orderBy: { createdAt: "desc" },
   });
-  return items.map(p => ({ ...p, price: Number(p.price) }));
+  return items.map((p) => ({ ...p, price: Number(p.price) }));
 }
 
 export async function createEcomProduct(businessId: string, input: CreateEcomProductInput) {
+  if (input.categoryId) {
+    const category = await prisma.category.findFirst({
+      where: { id: input.categoryId, businessId },
+      select: { id: true },
+    });
+    if (!category) throw new EcomError("CATEGORY_NOT_FOUND", "Categoria não encontrada", 404);
+  }
+
   const product = await prisma.ecomProduct.create({
     data: { businessId, ...input, price: input.price },
   });
@@ -106,21 +130,36 @@ export async function listOrders(businessId: string) {
     include: { items: { include: { product: { select: { name: true } } } } },
     orderBy: { createdAt: "desc" },
   });
-  return orders.map(o => ({ ...o, total: Number(o.total) }));
+  return orders.map((o) => ({ ...o, total: Number(o.total) }));
 }
-export async function updateOrderStatus(businessId: string, orderId: string, status: string) {
-  const order = await prisma.order.findFirst({
-    where: { id: orderId, businessId }
+
+export async function updateOrderStatus(businessId: string, orderId: string, status: OrderStatusValue) {
+  return prisma.$transaction(async (tx) => {
+    const order = await tx.order.findFirst({
+      where: { id: orderId, businessId },
+      include: { items: true },
+    });
+
+    if (!order) throw new EcomError("NOT_FOUND", "Pedido não encontrado", 404);
+    if (order.status === "CANCELLED") {
+      throw new EcomError("ORDER_CANCELLED", "Um pedido cancelado não pode ser alterado", 409);
+    }
+
+    // Cancelar devolve o stock reservado
+    if (status === "CANCELLED") {
+      for (const item of order.items) {
+        await tx.ecomProduct.update({
+          where: { id: item.productId },
+          data: { stock: { increment: item.quantity } },
+        });
+      }
+    }
+
+    const updated = await tx.order.update({
+      where: { id: orderId },
+      data: { status },
+    });
+
+    return { ...updated, total: Number(updated.total) };
   });
-
-  if (!order) {
-    throw new EcomError("NOT_FOUND", "Pedido não encontrado", 404);
-  }
-
-  const updated = await prisma.order.update({
-    where: { id: orderId },
-    data: { status: status as any }
-  });
-
-  return { ...updated, total: Number(updated.total) };
 }

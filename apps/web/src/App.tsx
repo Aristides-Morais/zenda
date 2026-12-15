@@ -7,7 +7,6 @@ import LoginPage from "./pages/LoginPage";
 import RegisterPage from "./pages/RegisterPage";
 import DashboardPage from "./pages/DashboardPage";
 import ProductsPage from "./pages/ProductsPage";
-import CustomersPage from "./pages/CustomersPage";
 import SalesPage from "./pages/SalesPage";
 import ExpensesPage from "./pages/ExpensesPage";
 import BillingPage from "./pages/BillingPage";
@@ -32,7 +31,6 @@ export default function App() {
           
           <Route path="/" element={<Protected><DashboardPage /></Protected>} />
           <Route path="/produtos" element={<Protected><ProductsPage /></Protected>} />
-          <Route path="/clientes" element={<Protected><CustomersPage /></Protected>} />
           <Route path="/vendas" element={<Protected><SalesPage /></Protected>} />
           <Route path="/despesas" element={<Protected><ExpensesPage /></Protected>} />
           <Route path="/faturacao" element={<Protected><BillingPage /></Protected>} />

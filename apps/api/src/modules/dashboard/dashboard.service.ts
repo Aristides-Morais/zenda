@@ -1,74 +1,68 @@
 import { prisma } from "../../lib/prisma.js";
 
-function startOfDay(d: Date): Date {
-  const copy = new Date(d);
-  copy.setHours(0, 0, 0, 0);
-  return copy;
+// Africa/Luanda = UTC+1, sem horário de verão (o servidor do Render corre em UTC)
+const OFFSET_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * OFFSET_MS;
+
+function startOfDay(now = new Date()): Date {
+  const l = new Date(now.getTime() + OFFSET_MS);
+  return new Date(Date.UTC(l.getUTCFullYear(), l.getUTCMonth(), l.getUTCDate()) - OFFSET_MS);
 }
 
-function startOfMonth(d: Date): Date {
-  const copy = new Date(d);
-  copy.setDate(1);
-  copy.setHours(0, 0, 0, 0);
-  return copy;
+function startOfMonth(now = new Date()): Date {
+  const l = new Date(now.getTime() + OFFSET_MS);
+  return new Date(Date.UTC(l.getUTCFullYear(), l.getUTCMonth(), 1) - OFFSET_MS);
 }
 
-function daysAgo(d: Date, days: number): Date {
-  const copy = new Date(d);
-  copy.setDate(copy.getDate() - days);
-  copy.setHours(0, 0, 0, 0);
-  return copy;
-}
+const localDateKey = (d: Date): string =>
+  new Date(d.getTime() + OFFSET_MS).toISOString().slice(0, 10);
 
 export type Summary = {
   todaySales: number;
   monthSales: number;
+  monthCost: number;
   monthExpenses: number;
   estimatedProfit: number;
   todaySalesCount: number;
 };
 
 export async function getSummary(businessId: string): Promise<Summary> {
-  const now = new Date();
-  const todayStart = startOfDay(now);
-  const monthStart = startOfMonth(now);
+  const todayStart = startOfDay();
+  const monthStart = startOfMonth();
 
-  const [todayAgg, monthAgg, expensesAgg] = await Promise.all([
+  const [todayAgg, monthAgg, expensesAgg, soldItems] = await Promise.all([
     prisma.sale.aggregate({
-      where: {
-        businessId,
-        status: "COMPLETED",
-        createdAt: { gte: todayStart },
-      },
+      where: { businessId, status: "COMPLETED", createdAt: { gte: todayStart } },
       _sum: { total: true },
       _count: true,
     }),
     prisma.sale.aggregate({
-      where: {
-        businessId,
-        status: "COMPLETED",
-        createdAt: { gte: monthStart },
-      },
+      where: { businessId, status: "COMPLETED", createdAt: { gte: monthStart } },
       _sum: { total: true },
     }),
     prisma.expense.aggregate({
-      where: {
-        businessId,
-        date: { gte: monthStart },
-      },
+      where: { businessId, date: { gte: monthStart } },
       _sum: { amount: true },
+    }),
+    // Custo dos produtos vendidos no mês
+    prisma.saleItem.findMany({
+      where: { sale: { businessId, status: "COMPLETED", createdAt: { gte: monthStart } } },
+      select: { quantity: true, product: { select: { cost: true } } },
+      take: 50000,
     }),
   ]);
 
   const todaySales = Number(todayAgg._sum.total ?? 0);
   const monthSales = Number(monthAgg._sum.total ?? 0);
   const monthExpenses = Number(expensesAgg._sum.amount ?? 0);
+  const monthCost = soldItems.reduce((sum, i) => sum + i.quantity * Number(i.product.cost), 0);
 
   return {
     todaySales,
     monthSales,
+    monthCost,
     monthExpenses,
-    estimatedProfit: monthSales - monthExpenses,
+    estimatedProfit: monthSales - monthCost - monthExpenses,
     todaySalesCount: todayAgg._count,
   };
 }
@@ -79,33 +73,21 @@ export type SalesChartPoint = {
   count: number;
 };
 
-export async function getSalesChart(
-  businessId: string,
-  days = 30
-): Promise<SalesChartPoint[]> {
-  const from = daysAgo(new Date(), days);
+export async function getSalesChart(businessId: string, days = 30): Promise<SalesChartPoint[]> {
+  const from = new Date(startOfDay().getTime() - days * DAY_MS);
 
   const sales = await prisma.sale.findMany({
-    where: {
-      businessId,
-      status: "COMPLETED",
-      createdAt: { gte: from },
-    },
+    where: { businessId, status: "COMPLETED", createdAt: { gte: from } },
     select: { createdAt: true, total: true },
   });
 
   const byDay = new Map<string, { total: number; count: number }>();
-
   for (let i = 0; i <= days; i++) {
-    const d = new Date(from);
-    d.setDate(d.getDate() + i);
-    const key = d.toISOString().slice(0, 10);
-    byDay.set(key, { total: 0, count: 0 });
+    byDay.set(localDateKey(new Date(from.getTime() + i * DAY_MS)), { total: 0, count: 0 });
   }
 
   for (const sale of sales) {
-    const key = sale.createdAt.toISOString().slice(0, 10);
-    const entry = byDay.get(key);
+    const entry = byDay.get(localDateKey(sale.createdAt));
     if (entry) {
       entry.total += Number(sale.total);
       entry.count += 1;
@@ -124,15 +106,10 @@ export type TopProduct = {
   revenue: number;
 };
 
-export async function getTopProducts(
-  businessId: string,
-  limit = 5
-): Promise<TopProduct[]> {
+export async function getTopProducts(businessId: string, limit = 5): Promise<TopProduct[]> {
   const grouped = await prisma.saleItem.groupBy({
     by: ["productId"],
-    where: {
-      sale: { businessId, status: "COMPLETED" },
-    },
+    where: { sale: { businessId, status: "COMPLETED" } },
     _sum: { quantity: true, subtotal: true },
     orderBy: { _sum: { quantity: "desc" } },
     take: limit,
@@ -162,14 +139,9 @@ export type LowStockProduct = {
   minStock: number;
 };
 
-export async function getLowStock(
-  businessId: string
-): Promise<LowStockProduct[]> {
+export async function getLowStock(businessId: string): Promise<LowStockProduct[]> {
   const products = await prisma.product.findMany({
-    where: { 
-      businessId, 
-      active: true // <--- A CORREÇÃO ESTÁ AQUI
-    },
+    where: { businessId, active: true },
     select: { id: true, name: true, stock: true, minStock: true },
     orderBy: { stock: "asc" },
   });
