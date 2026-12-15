@@ -3,6 +3,7 @@ import cors from "cors";
 import helmet from "helmet";
 import cookieParser from "cookie-parser";
 import { env } from "./config/env.js";
+import { reportRouter } from "./modules/report/report.routes.js";
 
 // Módulos do Zenda
 import { authRouter } from "./modules/auth/auth.routes.js";
@@ -82,6 +83,7 @@ app.use("/api/v1/sales", saleRouter);
 app.use("/api/v1/expenses", expenseRouter);
 app.use("/api/v1/business", businessRouter);
 app.use("/api/v1/analytics", analyticsRouter);
+app.use("/api/v1/reports", reportRouter);
 
 // Kanda (E-commerce)
 app.use("/api/v1/store", storeRouter);

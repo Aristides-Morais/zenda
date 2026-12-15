@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
-import { Minus, Plus, Search, ShoppingBag, Trash2, X } from "lucide-react";
+import { Minus, Plus, Search, ShoppingBag, Trash2 } from "lucide-react";
 import { Alert } from "./ui";
+import { Modal } from "./Modal";
+import { SaleReceiptModal } from "./SaleReceiptModal";
 import { kz } from "../lib/format";
 import * as productsApi from "../features/products/products.api";
 import * as customersApi from "../features/customers/customer.api";
@@ -18,7 +20,15 @@ const FILTERS: { key: Filter; label: string }[] = [
   { key: "low", label: "Stock baixo" },
 ];
 
-export function PosScreen({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
+const METHODS = ["Dinheiro", "Multicaixa Express", "Transferência"] as const;
+type Method = (typeof METHODS)[number];
+
+function cashSuggestions(total: number): number[] {
+  const up = (step: number) => Math.ceil(total / step) * step;
+  return [...new Set([total, up(1000), up(5000), up(10000)])].filter((v) => v >= total).slice(0, 4);
+}
+
+export function PosScreen() {
   const [products, setProducts] = useState<PosProduct[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [loading, setLoading] = useState(true);
@@ -30,6 +40,13 @@ export function PosScreen({ onClose, onDone }: { onClose: () => void; onDone: ()
   const [panelOpen, setPanelOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [receiptId, setReceiptId] = useState<string | null>(null);
+
+  const [payOpen, setPayOpen] = useState(false);
+  const [method, setMethod] = useState<Method>("Dinheiro");
+  const [received, setReceived] = useState("");
+  const [payError, setPayError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -53,18 +70,6 @@ export function PosScreen({ onClose, onDone }: { onClose: () => void; onDone: ()
     };
   }, []);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    document.addEventListener("keydown", onKey);
-    document.body.style.overflow = "hidden";
-    return () => {
-      document.removeEventListener("keydown", onKey);
-      document.body.style.overflow = "";
-    };
-  }, [onClose]);
-
   const visible = useMemo(() => {
     const q = search.trim().toLowerCase();
     return products.filter((p) => {
@@ -79,6 +84,10 @@ export function PosScreen({ onClose, onDone }: { onClose: () => void; onDone: ()
   const total = cart.reduce((sum, l) => sum + l.product.price * l.quantity, 0);
   const itemCount = cart.reduce((sum, l) => sum + l.quantity, 0);
 
+  const receivedNum = Number(received) || 0;
+  const change = receivedNum - total;
+  const canConfirm = method !== "Dinheiro" || receivedNum >= total;
+
   function add(p: PosProduct) {
     if (qtyOf(p.id) >= p.stock) {
       setError(`Stock máximo de "${p.name}" atingido (${p.stock} un.).`);
@@ -92,7 +101,7 @@ export function PosScreen({ onClose, onDone }: { onClose: () => void; onDone: ()
     );
   }
 
-  function change(id: string, delta: number) {
+  function change_(id: string, delta: number) {
     setError(null);
     setCart((prev) =>
       prev
@@ -103,35 +112,70 @@ export function PosScreen({ onClose, onDone }: { onClose: () => void; onDone: ()
 
   const remove = (id: string) => setCart((prev) => prev.filter((l) => l.product.id !== id));
 
-  async function finalize() {
-    if (cart.length === 0) return;
+  function openPay() {
+    setMethod("Dinheiro");
+    setReceived("");
+    setPayError(null);
+    setPayOpen(true);
+  }
+
+  async function confirmSale() {
+    if (cart.length === 0 || !canConfirm) return;
     setSubmitting(true);
-    setError(null);
+    setPayError(null);
     try {
-      await salesApi.createSale({
+      const created: unknown = await salesApi.createSale({
         customerId: customerId || undefined,
         items: cart.map((l) => ({ productId: l.product.id, quantity: l.quantity })),
       });
-      onDone();
+      const id = (created as { id?: string } | null | undefined)?.id;
+
+      // Atualiza o stock mostrado sem voltar a pedir a lista
+      setProducts((prev) =>
+        prev.map((p) => {
+          const line = cart.find((l) => l.product.id === p.id);
+          return line ? { ...p, stock: p.stock - line.quantity } : p;
+        })
+      );
+      setCart([]);
+      setCustomerId("");
+      setPanelOpen(false);
+      setPayOpen(false);
+
+      if (id) {
+        setReceiptId(id);
+      } else {
+        setNotice("Venda registada com sucesso.");
+        setTimeout(() => setNotice(null), 3000);
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Não foi possível registar a venda.");
+      setPayError(err instanceof Error ? err.message : "Não foi possível registar a venda.");
     } finally {
       setSubmitting(false);
     }
   }
 
   return (
-    <div role="dialog" aria-modal="true" aria-label="Nova venda" className="fixed inset-0 z-50 flex flex-col bg-[#f3f6f1]">
-      <header className="flex items-center gap-3 border-b border-zinc-200 bg-white px-4 py-3 pt-[max(0.75rem,env(safe-area-inset-top))] md:px-6">
-        <h2 className="hidden text-lg font-semibold tracking-tight sm:block">Nova venda</h2>
+    <div className="flex h-[calc(100dvh-3.5rem-env(safe-area-inset-top))] flex-col bg-[#f3f6f1] md:h-dvh">
+      <header className="flex items-center gap-3 border-b border-zinc-200 bg-white px-4 py-3 md:px-6">
+        <h1 className="hidden text-lg font-semibold tracking-tight sm:block">Nova venda</h1>
         <div className="relative flex-1 md:max-w-md">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" />
-          <input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Procurar produto ou SKU" className="input rounded-full pl-9" />
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Procurar produto ou SKU"
+            className="input rounded-full pl-9"
+          />
         </div>
-        <button onClick={onClose} aria-label="Fechar" className="rounded-full p-2.5 text-zinc-500 hover:bg-zinc-100">
-          <X className="h-5 w-5" />
-        </button>
       </header>
+
+      {notice && (
+        <div role="status" className="border-b border-emerald-200 bg-emerald-50 px-4 py-2 text-center text-sm text-emerald-700">
+          {notice}
+        </div>
+      )}
 
       <div className="relative flex min-h-0 flex-1">
         <section className="flex min-w-0 flex-1 flex-col">
@@ -149,11 +193,11 @@ export function PosScreen({ onClose, onDone }: { onClose: () => void; onDone: ()
             ))}
           </div>
 
-          <div className="flex-1 overflow-y-auto px-4 pb-28 md:px-6 lg:pb-6">
+          <div className="flex-1 overflow-y-auto px-4 pb-24 md:px-6 lg:pb-6">
             {loading ? (
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4" aria-busy="true">
                 {Array.from({ length: 8 }, (_, i) => (
-                  <div key={i} className="h-48 animate-pulse rounded-2xl bg-white" />
+                  <div key={i} className="aspect-[4/5] animate-pulse rounded-2xl bg-white" />
                 ))}
               </div>
             ) : loadError ? (
@@ -161,7 +205,7 @@ export function PosScreen({ onClose, onDone }: { onClose: () => void; onDone: ()
             ) : visible.length === 0 ? (
               <p className="py-16 text-center text-sm text-zinc-500">Nenhum produto encontrado.</p>
             ) : (
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4">
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
                 {visible.map((p) => {
                   const qty = qtyOf(p.id);
                   const out = p.stock <= 0;
@@ -170,25 +214,41 @@ export function PosScreen({ onClose, onDone }: { onClose: () => void; onDone: ()
                       key={p.id}
                       onClick={() => add(p)}
                       disabled={out}
-                      className="relative flex flex-col overflow-hidden rounded-2xl border border-zinc-200 bg-white text-left transition hover:shadow-md disabled:opacity-50"
+                      className="group relative aspect-[4/5] overflow-hidden rounded-2xl border border-zinc-200 bg-brand-50 text-left shadow-sm transition hover:shadow-lg active:scale-[0.98] disabled:opacity-60"
                     >
-                      <div className="relative aspect-square bg-brand-50">
-                        {p.imageUrl ? (
-                          <img src={p.imageUrl} alt="" className="h-full w-full object-cover" loading="lazy" />
-                        ) : (
-                          <div className="flex h-full w-full items-center justify-center text-5xl font-semibold text-brand-600/30">
-                            {p.name.charAt(0).toUpperCase()}
-                          </div>
-                        )}
-                        {qty > 0 && (
-                          <span className="absolute right-2 top-2 flex h-7 min-w-7 items-center justify-center rounded-full bg-brand-600 px-1.5 text-xs font-bold text-white">{qty}</span>
-                        )}
-                      </div>
-                      <div className="p-3">
-                        <p className="line-clamp-2 text-sm font-medium leading-snug text-zinc-900">{p.name}</p>
-                        <p className="mt-1 font-semibold tabular-nums text-brand-600">{kz.format(p.price)}</p>
-                        <p className={`mt-0.5 text-xs ${out ? "text-red-600" : p.stock <= p.minStock ? "text-amber-600" : "text-zinc-500"}`}>
-                          {out ? "Esgotado" : `${p.stock} em stock`}
+                      {p.imageUrl ? (
+                        <img
+                          src={p.imageUrl}
+                          alt=""
+                          loading="lazy"
+                          className={`absolute inset-0 h-full w-full object-cover transition duration-300 group-hover:scale-105 ${out ? "grayscale" : ""}`}
+                        />
+                      ) : (
+                        <div className="absolute inset-0 flex items-center justify-center pb-10 text-6xl font-semibold text-brand-600/25">
+                          {p.name.charAt(0).toUpperCase()}
+                        </div>
+                      )}
+
+                      <span className="absolute right-2 top-2 rounded-full bg-white/95 px-2.5 py-1 text-xs font-semibold tabular-nums text-zinc-900 shadow">
+                        {kz.format(p.price)}
+                      </span>
+
+                      {qty > 0 && (
+                        <span className="absolute left-2 top-2 flex h-7 min-w-7 items-center justify-center rounded-full bg-zinc-900 px-1.5 text-xs font-bold text-white">
+                          {qty}
+                        </span>
+                      )}
+
+                      {out && (
+                        <span className="absolute inset-x-0 top-1/2 -translate-y-1/2 bg-zinc-900/80 py-1 text-center text-xs font-semibold text-white">
+                          Esgotado
+                        </span>
+                      )}
+
+                      <div className="absolute inset-x-0 bottom-0 rounded-t-xl bg-brand-600 px-3 py-2.5">
+                        <p className="line-clamp-1 text-sm font-medium text-white">{p.name}</p>
+                        <p className={`text-[11px] ${!out && p.stock <= p.minStock ? "text-amber-200" : "text-white/75"}`}>
+                          {out ? "Sem stock" : `${p.stock} em stock`}
                         </p>
                       </div>
                     </button>
@@ -201,7 +261,10 @@ export function PosScreen({ onClose, onDone }: { onClose: () => void; onDone: ()
 
         {cart.length > 0 && !panelOpen && (
           <div className="absolute inset-x-0 bottom-0 z-10 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] lg:hidden">
-            <button onClick={() => setPanelOpen(true)} className="flex h-14 w-full items-center justify-between rounded-full bg-brand-600 px-6 font-semibold text-white shadow-xl">
+            <button
+              onClick={() => setPanelOpen(true)}
+              className="flex h-14 w-full items-center justify-between rounded-full bg-brand-600 px-6 font-semibold text-white shadow-xl"
+            >
               <span className="flex items-center gap-2">
                 <ShoppingBag className="h-5 w-5" /> Ver pedido · {itemCount}
               </span>
@@ -214,7 +277,7 @@ export function PosScreen({ onClose, onDone }: { onClose: () => void; onDone: ()
           className={`${panelOpen ? "flex" : "hidden"} absolute inset-0 z-20 flex-col bg-white lg:static lg:flex lg:w-[380px] lg:shrink-0 lg:border-l lg:border-zinc-200`}
         >
           <div className="flex items-center justify-between border-b border-zinc-100 px-5 py-4">
-            <h3 className="font-semibold">Pedido atual</h3>
+            <h2 className="font-semibold">Pedido atual</h2>
             <button onClick={() => setPanelOpen(false)} className="text-sm font-medium text-brand-600 lg:hidden">
               Voltar aos produtos
             </button>
@@ -238,17 +301,26 @@ export function PosScreen({ onClose, onDone }: { onClose: () => void; onDone: ()
                   <li key={l.product.id} className="py-3">
                     <div className="flex items-start justify-between gap-2">
                       <p className="line-clamp-2 text-sm font-medium">{l.product.name}</p>
-                      <button onClick={() => remove(l.product.id)} aria-label={`Remover ${l.product.name}`} className="-mr-1 rounded-lg p-1.5 text-zinc-400 hover:bg-red-50 hover:text-red-600">
+                      <button
+                        onClick={() => remove(l.product.id)}
+                        aria-label={`Remover ${l.product.name}`}
+                        className="-mr-1 rounded-lg p-1.5 text-zinc-400 hover:bg-red-50 hover:text-red-600"
+                      >
                         <Trash2 className="h-4 w-4" />
                       </button>
                     </div>
                     <div className="mt-2 flex items-center justify-between">
                       <div className="inline-flex items-center rounded-full border border-zinc-200">
-                        <button onClick={() => change(l.product.id, -1)} aria-label="Diminuir" className="flex h-9 w-9 items-center justify-center rounded-full hover:bg-zinc-100">
+                        <button onClick={() => change_(l.product.id, -1)} aria-label="Diminuir" className="flex h-9 w-9 items-center justify-center rounded-full hover:bg-zinc-100">
                           <Minus className="h-4 w-4" />
                         </button>
                         <span className="min-w-8 text-center text-sm font-semibold tabular-nums">{l.quantity}</span>
-                        <button onClick={() => change(l.product.id, 1)} disabled={l.quantity >= l.product.stock} aria-label="Aumentar" className="flex h-9 w-9 items-center justify-center rounded-full hover:bg-zinc-100 disabled:opacity-40">
+                        <button
+                          onClick={() => change_(l.product.id, 1)}
+                          disabled={l.quantity >= l.product.stock}
+                          aria-label="Aumentar"
+                          className="flex h-9 w-9 items-center justify-center rounded-full hover:bg-zinc-100 disabled:opacity-40"
+                        >
                           <Plus className="h-4 w-4" />
                         </button>
                       </div>
@@ -266,16 +338,98 @@ export function PosScreen({ onClose, onDone }: { onClose: () => void; onDone: ()
               <span className="text-zinc-600">Total</span>
               <span className="text-2xl font-bold tabular-nums">{kz.format(total)}</span>
             </div>
-            <button
-              onClick={finalize}
-              disabled={submitting || cart.length === 0}
-              className="h-12 w-full rounded-full bg-brand-600 font-semibold text-white transition hover:bg-[#256628] disabled:opacity-50"
-            >
-              {submitting ? "A processar…" : "Finalizar venda"}
-            </button>
+                        <div className="flex gap-2">
+              <button
+                onClick={() => {
+                  setCart([]);
+                  setError(null);
+                }}
+                disabled={cart.length === 0}
+                className="btn-secondary h-12 rounded-full px-5!"
+              >
+                Limpar
+              </button>
+              <button
+                onClick={openPay}
+                disabled={cart.length === 0}
+                className="h-12 flex-1 rounded-full bg-brand-600 font-semibold text-white transition hover:bg-brand-700 disabled:opacity-50"
+              >
+                Cobrar {cart.length > 0 && kz.format(total)}
+              </button>
+            </div>
           </div>
         </aside>
       </div>
+
+      <Modal open={payOpen} onClose={() => !submitting && setPayOpen(false)} title="Cobrar" size="sm">
+        <div className="space-y-4">
+          <div className="rounded-xl bg-zinc-50 p-4 text-center">
+            <p className="text-xs font-medium uppercase tracking-wide text-zinc-500">Total a pagar</p>
+            <p className="mt-1 text-3xl font-bold tabular-nums">{kz.format(total)}</p>
+          </div>
+
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+            {METHODS.map((m) => (
+              <button
+                key={m}
+                onClick={() => setMethod(m)}
+                className={`rounded-xl border px-3 py-2.5 text-sm font-medium transition-colors ${
+                  method === m ? "border-brand-600 bg-brand-50 text-brand-600" : "border-zinc-200 text-zinc-700 hover:bg-zinc-50"
+                }`}
+              >
+                {m}
+              </button>
+            ))}
+          </div>
+
+          {method === "Dinheiro" && (
+            <div className="space-y-3">
+              <div>
+                <label htmlFor="received" className="label">Valor recebido (Kz)</label>
+                <input
+                  id="received"
+                  type="number"
+                  inputMode="decimal"
+                  min="0"
+                  value={received}
+                  onChange={(e) => setReceived(e.target.value)}
+                  className="input text-lg"
+                  placeholder="0"
+                />
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {cashSuggestions(total).map((v) => (
+                  <button
+                    key={v}
+                    onClick={() => setReceived(String(v))}
+                    className="rounded-full border border-zinc-200 px-3 py-1.5 text-sm font-medium tabular-nums hover:bg-zinc-50"
+                  >
+                    {v === total ? "Valor exato" : kz.format(v)}
+                  </button>
+                ))}
+              </div>
+              <div className={`flex items-center justify-between rounded-xl px-4 py-3 ${change >= 0 && received ? "bg-emerald-50 text-emerald-700" : "bg-zinc-50 text-zinc-500"}`}>
+                <span className="text-sm font-medium">Troco</span>
+                <span className="text-lg font-bold tabular-nums">{received && change >= 0 ? kz.format(change) : "—"}</span>
+              </div>
+              {received !== "" && change < 0 && (
+                <p className="text-sm text-red-600">Faltam {kz.format(-change)}.</p>
+              )}
+            </div>
+          )}
+
+          {payError && <Alert>{payError}</Alert>}
+
+          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+            <button onClick={() => setPayOpen(false)} disabled={submitting} className="btn-secondary">Cancelar</button>
+            <button onClick={confirmSale} disabled={submitting || !canConfirm} className="btn-primary">
+              {submitting ? "A processar…" : "Confirmar venda"}
+            </button>
+          </div>
+        </div>
+      </Modal>
+
+      <SaleReceiptModal saleId={receiptId} onClose={() => setReceiptId(null)} doneLabel="Nova venda" />
     </div>
   );
 }

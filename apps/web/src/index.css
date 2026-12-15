@@ -40,3 +40,18 @@
 
 @keyframes sheet-in { from { transform: translateY(16px); opacity: 0; } }
 .animate-sheet { animation: sheet-in .18s ease-out; }
+@media print {
+  body * { visibility: hidden !important; }
+  .print-area, .print-area * { visibility: visible !important; }
+  .print-area {
+    position: fixed !important;
+    left: 0;
+    right: 0;
+    top: 0;
+    margin: 0 auto !important;
+    max-width: 80mm;
+    border: 0 !important;
+    box-shadow: none !important;
+  }
+  .no-print { display: none !important; }
+}

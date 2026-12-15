@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { NavLink, useNavigate } from "react-router-dom";
-import { CreditCard, LayoutDashboard, LogOut, Menu, Package, Receipt, ShoppingCart, Store, Users, X } from "lucide-react";
+import { BarChart3, CreditCard, LayoutDashboard, LogOut, Menu, Package, Receipt, ShoppingCart, Store, Users, X } from "lucide-react";
 import { useAuth } from "../features/auth/AuthContext";
 
 type Role = "OWNER" | "MANAGER" | "EMPLOYEE";
@@ -10,6 +10,7 @@ const NAV = [
   { to: "/produtos", label: "Produtos", icon: Package, roles: ["OWNER", "MANAGER"] },
   { to: "/clientes", label: "Clientes", icon: Users },
   { to: "/vendas", label: "Vendas", icon: ShoppingCart },
+  { to: "/relatorios", label: "Relatórios", icon: BarChart3, roles: ["OWNER", "MANAGER"] },
   { to: "/despesas", label: "Despesas", icon: Receipt },
   { to: "/kanda", label: "Loja Kanda", icon: Store, roles: ["OWNER", "MANAGER"] },
   { to: "/faturacao", label: "Faturação", icon: CreditCard, roles: ["OWNER"] },
