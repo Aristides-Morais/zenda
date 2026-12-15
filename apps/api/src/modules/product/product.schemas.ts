@@ -1,4 +1,19 @@
 import { z } from "zod";
+import { env } from "../../config/env.js";
+
+// Só aceita imagens alojadas no Cloudinary deste projeto
+const imageUrlSchema = z
+  .string()
+  .trim()
+  .max(500)
+  .refine(
+    (u) =>
+      !!env.CLOUDINARY_CLOUD_NAME &&
+      u.startsWith(`https://res.cloudinary.com/${env.CLOUDINARY_CLOUD_NAME}/`),
+    "Imagem inválida"
+  )
+  .nullable()
+  .optional();
 
 export const createProductSchema = z.object({
   name: z.string().trim().min(2, "O nome deve ter pelo menos 2 caracteres").max(120),
@@ -8,6 +23,7 @@ export const createProductSchema = z.object({
   stock: z.coerce.number().int().min(0, "O stock não pode ser negativo").default(0),
   minStock: z.coerce.number().int().min(0, "O stock mínimo não pode ser negativo").default(0),
   active: z.boolean().default(true),
+  imageUrl: imageUrlSchema,
 });
 
 export const updateProductSchema = createProductSchema.partial();

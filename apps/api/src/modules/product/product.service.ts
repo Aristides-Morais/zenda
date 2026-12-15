@@ -94,6 +94,7 @@ export async function createProduct(businessId: string, input: CreateProductInpu
       cost: input.cost,
       stock: input.stock,
       minStock: input.minStock,
+      imageUrl: input.imageUrl ?? null,
       active: input.active,
     },
   });
@@ -137,6 +138,7 @@ export async function updateProduct(
       ...(input.cost !== undefined && { cost: input.cost }),
       ...(input.stock !== undefined && { stock: input.stock }),
       ...(input.minStock !== undefined && { minStock: input.minStock }),
+      ...(input.imageUrl !== undefined && { imageUrl: input.imageUrl }),
       ...(input.active !== undefined && { active: input.active }),
     },
   });

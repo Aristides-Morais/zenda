@@ -1,13 +1,12 @@
 import type { NextFunction, Request, Response } from "express";
 
-export function requireRole(allowedRoles: Array<"OWNER" | "MANAGER" | "EMPLOYEE">) {
+type Role = "OWNER" | "MANAGER" | "EMPLOYEE";
+
+export function requireRole(...roles: Role[]) {
   return (req: Request, res: Response, next: NextFunction): void => {
-    if (!req.role || !allowedRoles.includes(req.role)) {
+    if (!req.role || !roles.includes(req.role)) {
       res.status(403).json({
-        error: {
-          code: "FORBIDDEN",
-          message: "Não tem permissões para realizar esta ação.",
-        },
+        error: { code: "FORBIDDEN", message: "Sem permissão para esta ação" },
       });
       return;
     }
