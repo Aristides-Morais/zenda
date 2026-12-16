@@ -98,7 +98,7 @@ export default function ReportsPage() {
             <button onClick={() => setAnchor(shift(period, anchor, -1))} aria-label="Anterior" className="btn-secondary px-3!">
               <ChevronLeft className="h-4 w-4" />
             </button>
-            <span className="min-w-40 text-center text-sm font-semibold capitalize">{periodLabel(period, anchor)}</span>
+            <span className="min-w-40 text-center text-sm font-semibold first-letter:uppercase">{periodLabel(period, anchor)}</span>
             <button onClick={() => setAnchor(shift(period, anchor, 1))} aria-label="Seguinte" className="btn-secondary px-3!">
               <ChevronRight className="h-4 w-4" />
             </button>
