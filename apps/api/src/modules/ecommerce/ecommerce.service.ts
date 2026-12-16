@@ -15,7 +15,7 @@ type OrderStatusValue = "PENDING" | "PAID" | "SHIPPED" | "DELIVERED" | "CANCELLE
 export async function getPublicStore(businessId: string) {
   const business = await prisma.business.findUnique({
     where: { id: businessId },
-    select: { name: true },
+    select: { name: true, whatsapp: true },
   });
   if (!business) throw new EcomError("NOT_FOUND", "Loja não encontrada", 404);
 
@@ -31,6 +31,7 @@ export async function getPublicStore(businessId: string) {
 
   return {
     businessName: business.name,
+    whatsapp: business.whatsapp,
     categories,
     products: products.map((p) => ({ ...p, price: Number(p.price) })),
   };
@@ -162,4 +163,21 @@ export async function updateOrderStatus(businessId: string, orderId: string, sta
 
     return { ...updated, total: Number(updated.total) };
   });
+}
+export async function getStoreSettings(businessId: string) {
+  const b = await prisma.business.findUnique({
+    where: { id: businessId },
+    select: { id: true, name: true, whatsapp: true },
+  });
+  if (!b) throw new EcomError("NOT_FOUND", "Negócio não encontrado", 404);
+  return { businessId: b.id, name: b.name, whatsapp: b.whatsapp };
+}
+
+export async function updateStoreSettings(businessId: string, whatsapp: string | null) {
+  const b = await prisma.business.update({
+    where: { id: businessId },
+    data: { whatsapp },
+    select: { id: true, name: true, whatsapp: true },
+  });
+  return { businessId: b.id, name: b.name, whatsapp: b.whatsapp };
 }

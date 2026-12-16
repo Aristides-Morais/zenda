@@ -6,6 +6,7 @@ import { Alert, EmptyState, Field, ListSkeleton } from "../components/ui";
 import { apiFetch } from "../lib/api";
 import { useAuth } from "../features/auth/AuthContext";
 import { kz } from "../lib/format";
+import { KandaStoreLink } from "../components/KandaStoreLink";
 
 type OrderItem = { id: string; quantity: number; unitPrice: number; product: { name: string } };
 type Order = {
@@ -158,6 +159,7 @@ export default function KandaAdminPage() {
       />
 
       <div className="p-4 md:p-8">
+        <KandaStoreLink />
         <div className="mb-5 flex gap-1 border-b border-zinc-200">
           {(
             [

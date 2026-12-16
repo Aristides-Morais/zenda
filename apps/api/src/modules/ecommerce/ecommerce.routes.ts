@@ -8,19 +8,22 @@ import {
   checkoutSchema,
   createCategorySchema,
   createEcomProductSchema,
+  storeSettingsSchema,
 } from "./ecommerce.schemas.js";
 import {
   createCategory,
   createEcomProduct,
   getPublicStore,
+  getStoreSettings,
   listAdminProducts,
   listOrders,
   processCheckout,
   updateOrderStatus,
+  updateStoreSettings,
 } from "./ecommerce.service.js";
 
 // ==========================================
-// ROTAS PÚBLICAS (Para os clientes da loja)
+// ROTAS PÚBLICAS (clientes da loja)
 // ==========================================
 export const storeRouter = Router();
 
@@ -40,13 +43,26 @@ storeRouter.post("/checkout", checkoutLimiter, async (req, res, next) => {
 });
 
 // ==========================================
-// ROTAS PRIVADAS (Para o Admin da loja)
+// ROTAS PRIVADAS (admin da loja)
 // ==========================================
 export const ecomAdminRouter = Router();
 
 ecomAdminRouter.use(requireAuth);
 ecomAdminRouter.use(requireBusiness);
 ecomAdminRouter.use(requireRole(["OWNER", "MANAGER"]));
+
+ecomAdminRouter.get("/settings", async (req, res, next) => {
+  try {
+    res.json(await getStoreSettings(req.businessId!));
+  } catch (err) { next(err); }
+});
+
+ecomAdminRouter.patch("/settings", async (req, res, next) => {
+  try {
+    const { whatsapp } = storeSettingsSchema.parse(req.body);
+    res.json(await updateStoreSettings(req.businessId!, whatsapp));
+  } catch (err) { next(err); }
+});
 
 ecomAdminRouter.post("/categories", async (req, res, next) => {
   try {
@@ -58,8 +74,7 @@ ecomAdminRouter.post("/categories", async (req, res, next) => {
 
 ecomAdminRouter.get("/products", async (req, res, next) => {
   try {
-    const result = await listAdminProducts(req.businessId!);
-    res.json(result);
+    res.json(await listAdminProducts(req.businessId!));
   } catch (err) { next(err); }
 });
 
@@ -73,15 +88,14 @@ ecomAdminRouter.post("/products", async (req, res, next) => {
 
 ecomAdminRouter.get("/orders", async (req, res, next) => {
   try {
-    const result = await listOrders(req.businessId!);
-    res.json(result);
+    res.json(await listOrders(req.businessId!));
   } catch (err) { next(err); }
 });
 
 ecomAdminRouter.patch("/orders/:id/status", async (req, res, next) => {
   try {
     const schema = z.object({
-      status: z.enum(["PENDING", "PAID", "SHIPPED", "DELIVERED", "CANCELLED"])
+      status: z.enum(["PENDING", "PAID", "SHIPPED", "DELIVERED", "CANCELLED"]),
     });
     const { status } = schema.parse(req.body);
     const result = await updateOrderStatus(req.businessId!, req.params.id, status);

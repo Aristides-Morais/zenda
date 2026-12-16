@@ -29,3 +29,16 @@ export const checkoutSchema = z.object({
 
 export type CreateEcomProductInput = z.infer<typeof createEcomProductSchema>;
 export type CheckoutInput = z.infer<typeof checkoutSchema>;
+// Aceita 923111222, +244923111222, com espaços ou hífens; guarda sempre 244XXXXXXXXX
+export const storeSettingsSchema = z.object({
+  whatsapp: z
+    .string()
+    .trim()
+    .transform((v) => v.replace(/[\s\-()]/g, ""))
+    .refine((v) => v === "" || /^(\+?244)?9[1-9][0-9]{7}$/.test(v), "Número de WhatsApp inválido (ex: 923111222)")
+    .transform((v) => {
+      if (v === "") return null;
+      const digits = v.replace(/^\+/, "");
+      return digits.startsWith("244") ? digits : `244${digits}`;
+    }),
+});

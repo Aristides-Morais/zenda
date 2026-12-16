@@ -1,8 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 
-const BUSINESS_ID = import.meta.env.VITE_BUSINESS_ID || "cmvcgldqi0000wkuvb6hfiwq0";
+const FALLBACK_BUSINESS_ID = import.meta.env.VITE_BUSINESS_ID || "cmvcgldqi0000wkuvb6hfiwq0";
 const API_URL = import.meta.env.VITE_API_URL || "";
-const WHATSAPP = String(import.meta.env.VITE_WHATSAPP || "").replace(/\D/g, "");
+
+function resolveBusinessId(): string {
+  const fromUrl = new URLSearchParams(window.location.search).get("loja");
+  return fromUrl && /^[a-z0-9]{10,40}$/i.test(fromUrl) ? fromUrl : FALLBACK_BUSINESS_ID;
+}
+const BUSINESS_ID = resolveBusinessId();
 
 type Product = {
   id: string;
@@ -13,16 +18,41 @@ type Product = {
   imageUrl: string | null;
 };
 type ApiProduct = Omit<Product, "price" | "stock"> & { price: number | string; stock: number | string };
-type StoreData = { businessName: string; products: Product[] };
+type StoreData = { businessName: string; whatsapp: string | null; products: Product[] };
 type CartItem = Product & { quantity: number };
+type Customer = { name: string; phone: string; address: string };
 type Status = "loading" | "ready" | "error" | "notfound";
 type Sort = "default" | "asc" | "desc";
 
 const serif = "font-['Playfair_Display',Georgia,serif]";
 const numberFmt = new Intl.NumberFormat("pt-AO", { maximumFractionDigits: 0 });
 const fmt = (n: number) => `${numberFmt.format(n)} Kz`;
+const plain = (s: string) => s.replace(/[\u00A0\u202F]/g, " ");
 const inputCls =
   "h-12 w-full rounded-xl border border-[#e6dfd5] bg-white px-4 text-base text-zinc-900 placeholder:text-zinc-400 focus:border-red-600 focus:outline-none focus:ring-2 focus:ring-red-600/15";
+
+function orderMessage(
+  storeName: string,
+  items: { name: string; quantity: number; price: number }[],
+  total: number,
+  customer: Customer,
+  ref?: string
+): string {
+  const lines = [`Olá! Quero encomendar na ${storeName}.`];
+  if (ref) lines.push(`Pedido ${ref}`);
+  lines.push("");
+  for (const i of items) lines.push(`- ${i.quantity}x ${i.name}: ${fmt(i.price * i.quantity)}`);
+  lines.push("", `Total: ${fmt(total)}`);
+  const extra = [
+    customer.name && `Nome: ${customer.name}`,
+    customer.phone && `Telefone: ${customer.phone}`,
+    customer.address && `Entrega: ${customer.address}`,
+  ].filter(Boolean) as string[];
+  if (extra.length) lines.push("", ...extra);
+  return plain(lines.join("\n"));
+}
+
+const waUrl = (number: string, message: string) => `https://wa.me/${number}?text=${encodeURIComponent(message)}`;
 
 const I = {
   cart: "M6 6h15l-1.5 9h-12zM6 6L5 3H2M9 20a1 1 0 100-2 1 1 0 000 2zm9 0a1 1 0 100-2 1 1 0 000 2z",
@@ -108,8 +138,8 @@ export default function App() {
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState<Sort>("default");
   const [priceCap, setPriceCap] = useState<number | null>(null);
-  const [form, setForm] = useState({ name: "", phone: "", address: "" });
-  const [isSuccess, setIsSuccess] = useState(false);
+  const [form, setForm] = useState<Customer>({ name: "", phone: "", address: "" });
+  const [placed, setPlaced] = useState<{ ref: string; message: string } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -117,8 +147,12 @@ export default function App() {
 
   useEffect(() => {
     const ctrl = new AbortController();
-    fetch(`${API_URL}/api/v1/store/${BUSINESS_ID}`, { signal: ctrl.signal })
+    fetch(`${API_URL}/api/v1/store/${encodeURIComponent(BUSINESS_ID)}`, { signal: ctrl.signal })
       .then(async (res) => {
+        if (res.status === 404) {
+          setStatus("notfound");
+          return;
+        }
         if (!res.ok) throw new Error("Resposta inválida");
         const data = await res.json();
         if (!data || !Array.isArray(data.products)) {
@@ -127,6 +161,7 @@ export default function App() {
         }
         setStore({
           businessName: String(data.businessName ?? "Loja"),
+          whatsapp: typeof data.whatsapp === "string" ? data.whatsapp : null,
           products: (data.products as ApiProduct[]).map((p) => ({ ...p, price: Number(p.price), stock: Number(p.stock) })),
         });
         setStatus("ready");
@@ -221,7 +256,7 @@ export default function App() {
         }),
       });
 
-      let data: { error?: { message?: string; details?: Record<string, string[]> } } = {};
+      let data: { id?: string; error?: { message?: string; details?: Record<string, string[]> } } = {};
       try {
         data = await res.json();
       } catch {
@@ -233,10 +268,11 @@ export default function App() {
         throw new Error(first || data.error?.message || "Não foi possível processar o pedido.");
       }
 
+      const ref = data.id ? `#${data.id.slice(-6).toUpperCase()}` : "";
+      setPlaced({ ref, message: orderMessage(store?.businessName ?? "a loja", cart, cartTotal, form, ref || undefined) });
       setCart([]);
       setForm({ name: "", phone: "", address: "" });
       setIsCartOpen(false);
-      setIsSuccess(true);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Não foi possível processar o pedido.");
     } finally {
@@ -268,7 +304,7 @@ export default function App() {
       <div className={`${shell} flex items-center justify-center px-6`}>
         <div className="max-w-sm text-center">
           <h1 className={`${serif} text-3xl`}>{status === "notfound" ? "Loja não encontrada" : "Não foi possível carregar a loja"}</h1>
-          <p className="mt-2 text-zinc-500">{status === "notfound" ? "Confirme o endereço da loja." : "Verifique a sua ligação e tente novamente."}</p>
+          <p className="mt-2 text-zinc-500">{status === "notfound" ? "Confirme o link da loja com o vendedor." : "Verifique a sua ligação e tente novamente."}</p>
           {status === "error" && (
             <button onClick={retry} className="mt-6 h-11 rounded-full bg-red-600 px-6 text-sm font-semibold text-white hover:bg-red-700">
               Tentar novamente
@@ -279,7 +315,8 @@ export default function App() {
     );
   }
 
-  const waLink = `https://wa.me/${WHATSAPP}?text=${encodeURIComponent(`Olá! Vi a loja ${store.businessName} e gostava de mais informações.`)}`;
+  const WHATSAPP = (store.whatsapp ?? "").replace(/\D/g, "");
+  const generalWa = waUrl(WHATSAPP, plain(`Olá! Vi a loja ${store.businessName} e gostava de mais informações.`));
 
   return (
     <div className={shell}>
@@ -380,7 +417,7 @@ export default function App() {
             ))}
           </div>
           {WHATSAPP && (
-            <a href={waLink} target="_blank" rel="noopener noreferrer" className="mt-6 inline-flex h-12 items-center rounded-full bg-[#25d366] px-7 font-bold text-white hover:brightness-95">
+            <a href={generalWa} target="_blank" rel="noopener noreferrer" className="mt-6 inline-flex h-12 items-center rounded-full bg-[#25d366] px-7 font-bold text-white hover:brightness-95">
               Falar no WhatsApp
             </a>
           )}
@@ -402,7 +439,7 @@ export default function App() {
 
       {WHATSAPP && (
         <a
-          href={waLink}
+          href={generalWa}
           target="_blank"
           rel="noopener noreferrer"
           aria-label="Falar no WhatsApp"
@@ -461,9 +498,9 @@ export default function App() {
 
               <form id="checkout-form" onSubmit={handleCheckout} className="space-y-3 pb-6 pt-2">
                 <h3 className={`${serif} text-lg`}>Os seus dados</h3>
-                <input required maxLength={120} autoComplete="name" placeholder="O seu nome" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className={inputCls} />
+                <input required maxLength={100} autoComplete="name" placeholder="O seu nome" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className={inputCls} />
                 <input required type="tel" inputMode="tel" autoComplete="tel" placeholder="Telefone (ex: 923111222)" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} className={inputCls} />
-                <input required maxLength={200} autoComplete="street-address" placeholder="Endereço de entrega" value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} className={inputCls} />
+                <input required maxLength={250} autoComplete="street-address" placeholder="Endereço de entrega" value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} className={inputCls} />
               </form>
             </>
           )}
@@ -488,19 +525,45 @@ export default function App() {
             >
               {submitting ? "A processar…" : "Finalizar pedido"}
             </button>
+            {WHATSAPP && (
+              <>
+                <a
+                  href={waUrl(WHATSAPP, orderMessage(store.businessName, cart, cartTotal, form))}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="mt-2 flex h-12 w-full items-center justify-center gap-2 rounded-full border border-[#25d366] font-bold text-[#128c4a] transition hover:bg-[#25d366]/10"
+                >
+                  <Icon d={I.chat} className="h-5 w-5" /> Encomendar pelo WhatsApp
+                </a>
+                <p className="mt-2 text-center text-xs text-zinc-500">
+                  "Finalizar pedido" regista o pedido na loja. O WhatsApp só envia a lista ao vendedor.
+                </p>
+              </>
+            )}
           </div>
         )}
       </aside>
 
-      {isSuccess && (
+      {placed && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
           <div role="dialog" aria-modal="true" className="w-full max-w-sm rounded-3xl bg-white p-8 text-center shadow-2xl">
             <div className="mx-auto mb-5 flex h-16 w-16 items-center justify-center rounded-full bg-red-50 text-red-600">
               <Icon d={I.check} className="h-8 w-8" />
             </div>
             <h2 className={`${serif} text-3xl`}>Pedido confirmado</h2>
+            {placed.ref && <p className="mt-1 text-sm font-semibold text-zinc-700">Pedido {placed.ref}</p>}
             <p className="mt-2 text-zinc-500">O seu pedido foi enviado. O vendedor entrará em contacto brevemente.</p>
-            <button onClick={() => setIsSuccess(false)} className="mt-6 h-12 w-full rounded-full bg-zinc-900 font-semibold text-white hover:bg-zinc-800">
+            {WHATSAPP && (
+              <a
+                href={waUrl(WHATSAPP, placed.message)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="mt-6 flex h-12 w-full items-center justify-center gap-2 rounded-full bg-[#25d366] font-bold text-white hover:brightness-95"
+              >
+                <Icon d={I.chat} className="h-5 w-5" /> Enviar pedido pelo WhatsApp
+              </a>
+            )}
+            <button onClick={() => setPlaced(null)} className="mt-3 h-12 w-full rounded-full bg-zinc-900 font-semibold text-white hover:bg-zinc-800">
               Continuar a comprar
             </button>
           </div>
