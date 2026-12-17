@@ -111,7 +111,40 @@ export async function deleteCustomer(businessId: string, id: string) {
     throw new CustomerError("NOT_FOUND", "Cliente não encontrado", 404);
   }
 
-  // Hard delete: remove o cliente. As vendas associadas ficarão com customerId nulo.
+  // Verifica se o cliente tem dívida em aberto antes de apagar
+  const [sales, paymentsAgg] = await Promise.all([
+    prisma.sale.findMany({
+      where: { customerId: id, businessId, status: "COMPLETED" },
+      select: { total: true, amountPaid: true },
+    }),
+    prisma.payment.aggregate({
+      where: { customerId: id, businessId },
+      _sum: { amount: true },
+    }),
+  ]);
+
+  let totalSold = 0;
+  let paidAtSale = 0;
+
+  for (const s of sales) {
+    const saleTotal = Number(s.total);
+    totalSold += saleTotal;
+    // Se amountPaid for null (vendas antigas antes da atualização), assume-se pago na totalidade
+    paidAtSale += s.amountPaid !== null ? Number(s.amountPaid) : saleTotal;
+  }
+
+  const extraPayments = Number(paymentsAgg._sum.amount ?? 0);
+  const debt = Math.round((totalSold - paidAtSale - extraPayments) * 100) / 100;
+
+  if (debt > 0) {
+    throw new CustomerError(
+      "CUSTOMER_HAS_DEBT",
+      "Não é possível apagar um cliente com dívida em aberto",
+      400
+    );
+  }
+
+  // Hard delete: remove o cliente se não tiver dívida.
   await prisma.customer.delete({
     where: { id },
   });
