@@ -47,7 +47,7 @@ export async function getSummary(businessId: string): Promise<Summary> {
     // Custo dos produtos vendidos no mês
     prisma.saleItem.findMany({
       where: { sale: { businessId, status: "COMPLETED", createdAt: { gte: monthStart } } },
-      select: { quantity: true, product: { select: { cost: true } } },
+      select: { quantity: true, unitCost: true, product: { select: { cost: true } } },
       take: 50000,
     }),
   ]);
@@ -55,7 +55,7 @@ export async function getSummary(businessId: string): Promise<Summary> {
   const todaySales = Number(todayAgg._sum.total ?? 0);
   const monthSales = Number(monthAgg._sum.total ?? 0);
   const monthExpenses = Number(expensesAgg._sum.amount ?? 0);
-  const monthCost = soldItems.reduce((sum, i) => sum + i.quantity * Number(i.product.cost), 0);
+    const monthCost = soldItems.reduce((sum, i) => sum + i.quantity * Number(i.unitCost ?? i.product.cost), 0);
 
   return {
     todaySales,

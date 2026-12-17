@@ -44,6 +44,7 @@ export async function salesReport(businessId: string, period: Period, date: stri
       take: MAX_SALES,
       select: {
         id: true,
+        number: true,
         createdAt: true,
         total: true,
         customer: { select: { name: true } },
@@ -54,7 +55,7 @@ export async function salesReport(businessId: string, period: Period, date: stri
     prisma.saleItem.findMany({
       where: { sale: where },
       take: 50000,
-      select: { quantity: true, subtotal: true, product: { select: { cost: true } } },
+      select: { quantity: true, subtotal: true, unitCost: true, product: { select: { cost: true } } },
     }),
   ]);
 
@@ -65,11 +66,12 @@ export async function salesReport(businessId: string, period: Period, date: stri
   let profit = 0;
   for (const i of items) {
     itemsSold += i.quantity;
-    profit += Number(i.subtotal) - i.quantity * Number(i.product.cost);
+    profit += Number(i.subtotal) - i.quantity * Number(i.unitCost ?? i.product.cost);
   }
 
   const sales = rows.map((s) => ({
     id: s.id,
+    number: s.number,
     createdAt: s.createdAt.toISOString(),
     total: Number(s.total),
     customerName: s.customer?.name ?? null,
@@ -110,6 +112,9 @@ export async function saleReceipt(businessId: string, id: string, onlyUserId?: s
     id: sale.id,
     createdAt: sale.createdAt.toISOString(),
     total: Number(sale.total),
+    number: sale.number,
+    paymentMethod: sale.paymentMethod,
+    amountPaid: Number(sale.amountPaid ?? sale.total),
     businessName: sale.business.name,
     customerName: sale.customer?.name ?? null,
     customerPhone: sale.customer?.phone ?? null,

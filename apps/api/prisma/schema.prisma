@@ -52,18 +52,20 @@ model User {
   sales         Sale[]
   expenses      Expense[]
   auditLogs     AuditLog[]
-  refreshTokens RefreshToken[] // <-- NOVA RELAÇÃO AQUI
+  refreshTokens RefreshToken[]
+  payments      Payment[]
 
   @@map("users")
 }
 
 model Business {
-  id        String   @id @default(cuid())
-  name      String
-  plan      Plan     @default(FREE)
-  whatsapp String?
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id          String   @id @default(cuid())
+  name        String
+  plan        Plan     @default(FREE)
+  whatsapp    String?
+  saleCounter Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
 
   // CAMPOS DO STRIPE (NOVOS)
   stripeCustomerId       String?   @unique
@@ -77,6 +79,7 @@ model Business {
   sales       Sale[]
   expenses    Expense[]
   auditLogs   AuditLog[]
+  payments    Payment[]
 
   // Relações com o Kanda
   ecomCategories Category[]
@@ -132,21 +135,25 @@ model Customer {
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
 
-  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  business Business  @relation(fields: [businessId], references: [id], onDelete: Cascade)
   sales    Sale[]
+  payments Payment[]
 
   @@index([businessId])
   @@map("customers")
 }
 
 model Sale {
-  id         String     @id @default(cuid())
-  businessId String
-  userId     String
-  customerId String?
-  total      Decimal    @db.Decimal(12, 2)
-  status     SaleStatus @default(COMPLETED)
-  createdAt  DateTime   @default(now())
+  id            String     @id @default(cuid())
+  businessId    String
+  userId        String
+  customerId    String?
+  number        Int?
+  paymentMethod String?
+  amountPaid    Decimal?   @db.Decimal(12, 2)
+  total         Decimal    @db.Decimal(12, 2)
+  status        SaleStatus @default(COMPLETED)
+  createdAt     DateTime   @default(now())
 
   business Business   @relation(fields: [businessId], references: [id], onDelete: Cascade)
   user     User       @relation(fields: [userId], references: [id])
@@ -158,12 +165,13 @@ model Sale {
 }
 
 model SaleItem {
-  id        String  @id @default(cuid())
+  id        String   @id @default(cuid())
   saleId    String
   productId String
   quantity  Int
-  unitPrice Decimal @db.Decimal(12, 2)
-  subtotal  Decimal @db.Decimal(12, 2)
+  unitPrice Decimal  @db.Decimal(12, 2)
+  unitCost  Decimal? @db.Decimal(12, 2)
+  subtotal  Decimal  @db.Decimal(12, 2)
 
   sale    Sale    @relation(fields: [saleId], references: [id], onDelete: Cascade)
   product Product @relation(fields: [productId], references: [id])
@@ -217,7 +225,7 @@ model Category {
   slug       String
   createdAt  DateTime @default(now())
 
-  business Business     @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  business Business      @relation(fields: [businessId], references: [id], onDelete: Cascade)
   products EcomProduct[]
 
   @@unique([businessId, slug])
@@ -292,4 +300,26 @@ model RefreshToken {
 
   @@index([userId])
   @@map("refresh_tokens")
+}
+
+// ==========================================
+// PAGAMENTOS
+// ==========================================
+
+model Payment {
+  id         String   @id @default(cuid())
+  businessId String
+  customerId String
+  userId     String
+  amount     Decimal  @db.Decimal(12, 2)
+  method     String
+  note       String?
+  createdAt  DateTime @default(now())
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  user     User     @relation(fields: [userId], references: [id])
+
+  @@index([businessId, customerId])
+  @@map("payments")
 }

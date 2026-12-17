@@ -95,11 +95,11 @@ export async function createSale(
       productId: string;
       quantity: number;
       unitPrice: number;
+      unitCost: number;
       subtotal: number;
     }> = [];
 
     for (const item of input.items) {
-      // 2) Ler o produto (apenas para obter preço e nome)
       const product = await tx.product.findFirst({
         where: { id: item.productId, businessId, active: true },
       });
@@ -108,10 +108,7 @@ export async function createSale(
         throw new SaleError("PRODUCT_NOT_FOUND", "Produto não encontrado", 404);
       }
 
-      // 3) Decremento atómico com condição de stock.
-      //    A cláusula "stock: { gte: quantity }" é avaliada no momento
-      //    do UPDATE. Duas transações concorrentes nunca conseguem
-      //    deixar o stock negativo — a segunda vê o stock já decrementado.
+      // Decremento atómico: duas vendas ao mesmo tempo nunca deixam o stock negativo
       const result = await tx.product.updateMany({
         where: {
           id: product.id,
@@ -123,7 +120,6 @@ export async function createSale(
       });
 
       if (result.count === 0) {
-        // Re-lê o stock atual para dar uma mensagem precisa
         const current = await tx.product.findUnique({
           where: { id: product.id },
           select: { name: true, stock: true },
@@ -136,16 +132,35 @@ export async function createSale(
       }
 
       const unitPrice = Number(product.price);
-      const subtotal = unitPrice * item.quantity;
+      const subtotal = Math.round(unitPrice * item.quantity * 100) / 100;
       total += subtotal;
 
       saleItemsData.push({
         productId: product.id,
         quantity: item.quantity,
         unitPrice,
+        unitCost: Number(product.cost),
         subtotal,
       });
     }
+
+    total = Math.round(total * 100) / 100;
+
+    // 2) Pagamento: por omissão paga na totalidade; menos que o total = venda a crédito
+    const amountPaid = Math.round((input.amountPaid ?? total) * 100) / 100;
+    if (amountPaid > total) {
+      throw new SaleError("INVALID_PAYMENT", "O valor pago não pode ser maior que o total", 400);
+    }
+    if (amountPaid < total && !input.customerId) {
+      throw new SaleError("CUSTOMER_REQUIRED", "Escolha um cliente para registar uma venda a crédito", 400);
+    }
+
+    // 3) Número sequencial da venda, por negócio (atómico)
+    const counter = await tx.business.update({
+      where: { id: businessId },
+      data: { saleCounter: { increment: 1 } },
+      select: { saleCounter: true },
+    });
 
     // 4) Criar a venda (tudo dentro da mesma transação)
     const sale = await tx.sale.create({
@@ -155,6 +170,9 @@ export async function createSale(
         customerId: input.customerId || null,
         total,
         status: "COMPLETED",
+        number: counter.saleCounter,
+        paymentMethod: input.paymentMethod ?? null,
+        amountPaid,
         items: { create: saleItemsData },
       },
       include: {
@@ -166,9 +184,11 @@ export async function createSale(
     return {
       ...sale,
       total: Number(sale.total),
+      amountPaid: Number(sale.amountPaid ?? sale.total),
       items: sale.items.map((i) => ({
         ...i,
         unitPrice: Number(i.unitPrice),
+        unitCost: i.unitCost === null ? null : Number(i.unitCost),
         subtotal: Number(i.subtotal),
       })),
     };
