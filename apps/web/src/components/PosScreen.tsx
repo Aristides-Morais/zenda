@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Minus, Plus, Search, ShoppingBag, Trash2 } from "lucide-react";
-import { Alert } from "./ui";
+import { Alert, Field } from "./ui";
 import { Modal } from "./Modal";
 import { SaleReceiptModal } from "./SaleReceiptModal";
 import { kz } from "../lib/format";
@@ -20,8 +20,14 @@ const FILTERS: { key: Filter; label: string }[] = [
   { key: "low", label: "Stock baixo" },
 ];
 
-const METHODS = ["Dinheiro", "Multicaixa Express", "Transferência"] as const;
+const METHODS = ["Dinheiro", "Multicaixa Express", "Transferência", "Crédito"] as const;
 type Method = (typeof METHODS)[number];
+const METHOD_LABEL: Record<Method, string> = {
+  Dinheiro: "Dinheiro",
+  "Multicaixa Express": "Multicaixa Express",
+  Transferência: "Transferência",
+  Crédito: "A crédito",
+};
 
 function cashSuggestions(total: number): number[] {
   const up = (step: number) => Math.ceil(total / step) * step;
@@ -38,7 +44,6 @@ export function PosScreen() {
   const [cart, setCart] = useState<Line[]>([]);
   const [customerId, setCustomerId] = useState("");
   const [panelOpen, setPanelOpen] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [receiptId, setReceiptId] = useState<string | null>(null);
@@ -46,7 +51,12 @@ export function PosScreen() {
   const [payOpen, setPayOpen] = useState(false);
   const [method, setMethod] = useState<Method>("Dinheiro");
   const [received, setReceived] = useState("");
+  const [deposit, setDeposit] = useState("");
+  const [newMode, setNewMode] = useState(false);
+  const [newName, setNewName] = useState("");
+  const [newPhone, setNewPhone] = useState("");
   const [payError, setPayError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -85,8 +95,11 @@ export function PosScreen() {
   const itemCount = cart.reduce((sum, l) => sum + l.quantity, 0);
 
   const receivedNum = Number(received) || 0;
+  const depositNum = Number(deposit) || 0;
   const change = receivedNum - total;
-  const canConfirm = method !== "Dinheiro" || receivedNum >= total;
+  const creditOk =
+    (!!customerId || (newMode && newName.trim().length >= 2)) && depositNum >= 0 && depositNum < total;
+  const canConfirm = method === "Dinheiro" ? receivedNum >= total : method === "Crédito" ? creditOk : true;
 
   function add(p: PosProduct) {
     if (qtyOf(p.id) >= p.stock) {
@@ -115,6 +128,10 @@ export function PosScreen() {
   function openPay() {
     setMethod("Dinheiro");
     setReceived("");
+    setDeposit("");
+    setNewMode(false);
+    setNewName("");
+    setNewPhone("");
     setPayError(null);
     setPayOpen(true);
   }
@@ -124,13 +141,24 @@ export function PosScreen() {
     setSubmitting(true);
     setPayError(null);
     try {
+      let cid = customerId || undefined;
+
+      if (method === "Crédito" && newMode) {
+        const c = await customersApi.createCustomer({ name: newName.trim(), phone: newPhone.trim() || undefined });
+        cid = c.id;
+        setCustomers((prev) => [c, ...prev]);
+        setCustomerId(c.id);
+        setNewMode(false);
+      }
+
       const created: unknown = await salesApi.createSale({
-        customerId: customerId || undefined,
+        customerId: cid,
+        paymentMethod: method,
+        amountPaid: method === "Crédito" ? depositNum : undefined,
         items: cart.map((l) => ({ productId: l.product.id, quantity: l.quantity })),
       });
       const id = (created as { id?: string } | null | undefined)?.id;
 
-      // Atualiza o stock mostrado sem voltar a pedir a lista
       setProducts((prev) =>
         prev.map((p) => {
           const line = cart.find((l) => l.product.id === p.id);
@@ -338,7 +366,7 @@ export function PosScreen() {
               <span className="text-zinc-600">Total</span>
               <span className="text-2xl font-bold tabular-nums">{kz.format(total)}</span>
             </div>
-                        <div className="flex gap-2">
+            <div className="flex gap-2">
               <button
                 onClick={() => {
                   setCart([]);
@@ -368,7 +396,7 @@ export function PosScreen() {
             <p className="mt-1 text-3xl font-bold tabular-nums">{kz.format(total)}</p>
           </div>
 
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+          <div className="grid grid-cols-2 gap-2">
             {METHODS.map((m) => (
               <button
                 key={m}
@@ -377,7 +405,7 @@ export function PosScreen() {
                   method === m ? "border-brand-600 bg-brand-50 text-brand-600" : "border-zinc-200 text-zinc-700 hover:bg-zinc-50"
                 }`}
               >
-                {m}
+                {METHOD_LABEL[m]}
               </button>
             ))}
           </div>
@@ -412,8 +440,50 @@ export function PosScreen() {
                 <span className="text-sm font-medium">Troco</span>
                 <span className="text-lg font-bold tabular-nums">{received && change >= 0 ? kz.format(change) : "—"}</span>
               </div>
-              {received !== "" && change < 0 && (
-                <p className="text-sm text-red-600">Faltam {kz.format(-change)}.</p>
+              {received !== "" && change < 0 && <p className="text-sm text-red-600">Faltam {kz.format(-change)}.</p>}
+            </div>
+          )}
+
+          {method === "Crédito" && (
+            <div className="space-y-3">
+              {!newMode ? (
+                <div>
+                  <label htmlFor="credit-customer" className="label">Cliente</label>
+                  <select id="credit-customer" value={customerId} onChange={(e) => setCustomerId(e.target.value)} className="input">
+                    <option value="">Escolha um cliente…</option>
+                    {customers.map((c) => (
+                      <option key={c.id} value={c.id}>{c.name}</option>
+                    ))}
+                  </select>
+                  <button type="button" onClick={() => setNewMode(true)} className="mt-2 text-sm font-medium text-brand-600 hover:underline">
+                    + Novo cliente
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-3 rounded-xl border border-zinc-200 p-3">
+                  <Field label="Nome do cliente">
+                    <input value={newName} maxLength={80} onChange={(e) => setNewName(e.target.value)} className="input" autoComplete="off" />
+                  </Field>
+                  <Field label="Telefone (para lembretes por WhatsApp)">
+                    <input type="tel" inputMode="tel" value={newPhone} onChange={(e) => setNewPhone(e.target.value)} className="input" placeholder="923111222" />
+                  </Field>
+                  <button type="button" onClick={() => setNewMode(false)} className="text-sm font-medium text-zinc-600 hover:underline">
+                    Escolher um cliente existente
+                  </button>
+                </div>
+              )}
+
+              <Field label="Entrada (opcional)">
+                <input type="number" inputMode="decimal" min="0" value={deposit} onChange={(e) => setDeposit(e.target.value)} className="input" placeholder="0" />
+              </Field>
+
+              {depositNum >= total && total > 0 ? (
+                <p className="text-sm text-red-600">A entrada tem de ser menor que o total. Para pagamento completo, escolha outro método.</p>
+              ) : (
+                <div className="flex items-center justify-between rounded-xl bg-red-50 px-4 py-3 text-red-700">
+                  <span className="text-sm font-medium">Fica em dívida</span>
+                  <span className="text-lg font-bold tabular-nums">{kz.format(Math.max(total - depositNum, 0))}</span>
+                </div>
               )}
             </div>
           )}

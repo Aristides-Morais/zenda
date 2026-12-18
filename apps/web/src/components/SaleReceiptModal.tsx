@@ -69,7 +69,7 @@ export function SaleReceiptModal({
           <div className="print-area rounded-lg border border-zinc-200 bg-white p-5 text-zinc-900">
             <div className="text-center">
               <p className="text-lg font-semibold">{sale.businessName}</p>
-              <p className="text-xs text-zinc-500">Recibo {receiptNumber(sale.id)}</p>
+              <p className="text-xs text-zinc-500">Recibo {receiptNumber(sale)}</p>
               <p className="text-xs text-zinc-500">{receiptDate(sale.createdAt)}</p>
             </div>
 
@@ -96,6 +96,23 @@ export function SaleReceiptModal({
               <span className="font-semibold">TOTAL</span>
               <span className="text-xl font-bold tabular-nums">{money(sale.total)}</span>
             </div>
+
+            {sale.amountPaid < sale.total && (
+              <div className="mt-2 space-y-1 text-sm">
+                <div className="flex justify-between text-zinc-600">
+                  <span>Pago</span>
+                  <span className="tabular-nums">{money(sale.amountPaid)}</span>
+                </div>
+                <div className="flex justify-between font-semibold text-red-600">
+                  <span>Em dívida</span>
+                  <span className="tabular-nums">{money(sale.total - sale.amountPaid)}</span>
+                </div>
+              </div>
+            )}
+
+            {sale.paymentMethod && (
+              <p className="mt-3 text-center text-xs text-zinc-500">Pagamento: {sale.paymentMethod}</p>
+            )}
             <p className="mt-4 text-center text-xs text-zinc-500">Obrigado pela preferência!</p>
           </div>
 

@@ -6,14 +6,21 @@ import { kz } from "./format";
 const plain = (s: string) => s.replace(/[\u00A0\u202F]/g, " ");
 
 export const money = (n: number) => plain(kz.format(n));
-export const receiptNumber = (id: string) => `#${id.slice(-6).toUpperCase()}`;
+
+export const receiptNumber = (sale: { id: string; number?: number | null }) =>
+  sale.number ? `#${String(sale.number).padStart(4, "0")}` : `#${sale.id.slice(-6).toUpperCase()}`;
+
 export const receiptDate = (iso: string) =>
   plain(new Date(iso).toLocaleString("pt-AO", { timeZone: "Africa/Luanda", dateStyle: "short", timeStyle: "short" }));
 
 export function receiptText(sale: SaleDetail): string {
-  const lines = [`*${sale.businessName}*`, `Recibo ${receiptNumber(sale.id)} - ${receiptDate(sale.createdAt)}`, ""];
+  const lines = [`*${sale.businessName}*`, `Recibo ${receiptNumber(sale)} - ${receiptDate(sale.createdAt)}`, ""];
   for (const i of sale.items) lines.push(`${i.quantity}x ${i.name} - ${money(i.subtotal)}`);
-  lines.push("", `*Total: ${money(sale.total)}*`, "Obrigado pela preferência!");
+  lines.push("", `*Total: ${money(sale.total)}*`);
+  if (sale.amountPaid < sale.total) {
+    lines.push(`Pago: ${money(sale.amountPaid)}`, `*Em dívida: ${money(sale.total - sale.amountPaid)}*`);
+  }
+  lines.push("Obrigado pela preferência!");
   return lines.join("\n");
 }
 
@@ -54,7 +61,7 @@ export async function buildReceiptPdf(sale: SaleDetail): Promise<Blob> {
 
     center(sale.businessName, 13, true);
     y += 1;
-    center(`Recibo ${receiptNumber(sale.id)}`, 9);
+    center(`Recibo ${receiptNumber(sale)}`, 9);
     center(receiptDate(sale.createdAt), 9);
     if (sale.customerName) center(`Cliente: ${sale.customerName}`, 9);
     if (sale.sellerName) center(`Vendedor: ${sale.sellerName}`, 9);
@@ -76,6 +83,11 @@ export async function buildReceiptPdf(sale: SaleDetail): Promise<Blob> {
 
     rule();
     row("TOTAL", money(sale.total), 12, true);
+    if (sale.amountPaid < sale.total) {
+      row("Pago", money(sale.amountPaid), 9);
+      row("Em dívida", money(sale.total - sale.amountPaid), 10, true);
+    }
+    if (sale.paymentMethod) center(`Pagamento: ${sale.paymentMethod}`, 8.5);
     y += 3;
     center("Obrigado pela preferência!", 9);
     return y;
@@ -90,12 +102,12 @@ export async function buildReceiptPdf(sale: SaleDetail): Promise<Blob> {
 
 export async function shareReceiptPdf(sale: SaleDetail): Promise<"shared" | "downloaded" | "cancelled"> {
   const blob = await buildReceiptPdf(sale);
-  const name = `recibo-${receiptNumber(sale.id).slice(1)}.pdf`;
+  const name = `recibo-${receiptNumber(sale).slice(1)}.pdf`;
   const file = new File([blob], name, { type: "application/pdf" });
 
   if (typeof navigator.canShare === "function" && navigator.canShare({ files: [file] })) {
     try {
-      await navigator.share({ files: [file], title: `Recibo ${receiptNumber(sale.id)}` });
+      await navigator.share({ files: [file], title: `Recibo ${receiptNumber(sale)}` });
       return "shared";
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") return "cancelled";

@@ -4,6 +4,7 @@ export type Period = "day" | "month" | "year";
 
 export type SaleRow = {
   id: string;
+  number: number | null;
   createdAt: string;
   total: number;
   customerName: string | null;
@@ -23,8 +24,11 @@ export type ReportData = {
 
 export type SaleDetail = {
   id: string;
+  number: number | null;
   createdAt: string;
   total: number;
+  paymentMethod: string | null;
+  amountPaid: number;
   businessName: string;
   customerName: string | null;
   customerPhone: string | null;

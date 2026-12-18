@@ -110,9 +110,9 @@ export async function saleReceipt(businessId: string, id: string, onlyUserId?: s
 
   return {
     id: sale.id,
+    number: sale.number,
     createdAt: sale.createdAt.toISOString(),
     total: Number(sale.total),
-    number: sale.number,
     paymentMethod: sale.paymentMethod,
     amountPaid: Number(sale.amountPaid ?? sale.total),
     businessName: sale.business.name,
